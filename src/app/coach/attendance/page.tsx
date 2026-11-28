@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, Suspense, useMemo } from "react";
+import React, { useState, useEffect, Suspense, useMemo, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   CheckSquare,
@@ -33,6 +33,8 @@ import {
   ChevronUp,
   ChevronLeft,
   ChevronRight,
+  Gift,
+  ArrowRight,
 } from "lucide-react";
 import {
   dataStore,
@@ -45,132 +47,20 @@ import {
   BookItem,
   parseRecordBooks,
   serializeBooksToRecord,
+  isTrialRecord,
+  hasUsedFreeTrial,
+  TRIAL_NOTE_TAG,
 } from "@/lib/data-store";
+import {
+  formatLocalDate,
+  getSmartSessionDate,
+  getTodayScheduleStatus,
+  getMonthlyClassDates,
+  pickSmartClass,
+  SmartClassReason,
+} from "@/lib/schedule";
 import { getStudentAvatarUrl } from "@/lib/chess-avatars";
 import confetti from "canvas-confetti";
-
-/**
- * Phân tích chuỗi schedule để lấy mảng thứ trong tuần (0: CN, 1: T2, 2: T3...)
- * và khoảng thời gian { start: "18:00", end: "19:30" }
- */
-function parseScheduleInfo(schedule: string) {
-  const days: number[] = [];
-  const lower = (schedule || "").toLowerCase();
-  if (lower.includes("thứ 2") || lower.includes("t2")) days.push(1);
-  if (lower.includes("thứ 3") || lower.includes("t3")) days.push(2);
-  if (lower.includes("thứ 4") || lower.includes("t4")) days.push(3);
-  if (lower.includes("thứ 5") || lower.includes("t5")) days.push(4);
-  if (lower.includes("thứ 6") || lower.includes("t6")) days.push(5);
-  if (lower.includes("thứ 7") || lower.includes("t7")) days.push(6);
-  if (lower.includes("chủ nhật") || lower.includes("cn")) days.push(0);
-
-  const timeMatch = (schedule || "").match(/(\d{1,2}:\d{2})\s*[-–]\s*(\d{1,2}:\d{2})/);
-  const timeRange = timeMatch ? { start: timeMatch[1], end: timeMatch[2] } : null;
-
-  return { days, timeRange };
-}
-
-/**
- * Tự động tìm ngày buổi học chuẩn theo lịch của lớp:
- * - Nếu hôm nay là ngày học của lớp -> Trả về hôm nay.
- * - Nếu hôm nay không phải ngày học -> Tìm ngày học có thứ trùng gần nhất (trong 7 ngày qua hoặc sắp tới).
- */
-function getSmartSessionDate(schedule: string, targetDate = new Date()): string {
-  const { days } = parseScheduleInfo(schedule);
-  if (days.length === 0) {
-    return targetDate.toISOString().split("T")[0];
-  }
-
-  const currentDay = targetDate.getDay();
-  const pad = (n: number) => String(n).padStart(2, "0");
-
-  if (days.includes(currentDay)) {
-    return `${targetDate.getFullYear()}-${pad(targetDate.getMonth() + 1)}-${pad(targetDate.getDate())}`;
-  }
-
-  // Tìm ngày có thứ khớp gần nhất trong vòng 7 ngày qua
-  for (let diff = 1; diff <= 7; diff++) {
-    const past = new Date(targetDate);
-    past.setDate(past.getDate() - diff);
-    if (days.includes(past.getDay())) {
-      return `${past.getFullYear()}-${pad(past.getMonth() + 1)}-${pad(past.getDate())}`;
-    }
-  }
-
-  return `${targetDate.getFullYear()}-${pad(targetDate.getMonth() + 1)}-${pad(targetDate.getDate())}`;
-}
-
-/**
- * Kiểm tra trạng thái giờ học hôm nay
- */
-function getTodayScheduleStatus(schedule: string) {
-  const { days, timeRange } = parseScheduleInfo(schedule);
-  const now = new Date();
-  const todayDay = now.getDay();
-
-  if (!days.includes(todayDay)) {
-    return { status: "NOT_TODAY" as const, message: "Hôm nay không có lịch học của lớp này" };
-  }
-
-  if (!timeRange) {
-    return { status: "HAPPENING" as const, message: "Hôm nay có lịch học của lớp" };
-  }
-
-  const [startHour, startMin] = timeRange.start.split(":").map(Number);
-  const [endHour, endMin] = timeRange.end.split(":").map(Number);
-  const currentMinutes = now.getHours() * 60 + now.getMinutes();
-  const startMinutes = startHour * 60 + startMin;
-  const endMinutes = endHour * 60 + endMin;
-
-  if (currentMinutes >= startMinutes && currentMinutes <= endMinutes) {
-    return {
-      status: "HAPPENING" as const,
-      message: `Đang trong giờ học (${timeRange.start} - ${timeRange.end})`,
-    };
-  } else if (currentMinutes < startMinutes) {
-    return {
-      status: "UPCOMING" as const,
-      message: `Ca học hôm nay sắp diễn ra (${timeRange.start} - ${timeRange.end})`,
-    };
-  } else {
-    return {
-      status: "PAST" as const,
-      message: `Ca học hôm nay (${timeRange.start} - ${timeRange.end}) đã kết thúc`,
-    };
-  }
-}
-
-/**
- * Sinh danh sách tất cả các ngày học trong tháng rơi đúng vào lịch của lớp
- */
-function getMonthlyClassDates(schedule: string, targetDate = new Date()) {
-  const { days } = parseScheduleInfo(schedule);
-  if (days.length === 0) return [];
-
-  const year = targetDate.getFullYear();
-  const month = targetDate.getMonth();
-  const totalDays = new Date(year, month + 1, 0).getDate();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const now = new Date();
-  const todayStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-
-  const dayNames = ["CN", "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7"];
-  const list: { dateStr: string; label: string; isToday: boolean }[] = [];
-
-  for (let d = 1; d <= totalDays; d++) {
-    const cur = new Date(year, month, d);
-    if (days.includes(cur.getDay())) {
-      const dateStr = `${year}-${pad(month + 1)}-${pad(d)}`;
-      list.push({
-        dateStr,
-        label: `${dayNames[cur.getDay()]} (${pad(d)}/${pad(month + 1)})`,
-        isToday: dateStr === todayStr,
-      });
-    }
-  }
-
-  return list;
-}
 
 function AttendanceContent() {
   const searchParams = useSearchParams();
@@ -179,9 +69,8 @@ function AttendanceContent() {
   const [currentCoachEmail, setCurrentCoachEmail] = useState<string>("");
   const [classes, setClasses] = useState<ClassroomData[]>([]);
   const [selectedClassId, setSelectedClassId] = useState<string>("");
-  const [sessionDate, setSessionDate] = useState<string>(
-    new Date().toISOString().split("T")[0]
-  );
+  const [autoClassReason, setAutoClassReason] = useState<SmartClassReason | null>(null);
+  const [sessionDate, setSessionDate] = useState<string>(() => formatLocalDate(new Date()));
   const [selectedMonth, setSelectedMonth] = useState<string>(() => {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
@@ -193,12 +82,16 @@ function AttendanceContent() {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [dataRefreshTrigger, setDataRefreshTrigger] = useState<number>(0);
 
-  // Danh sách ID học viên học bù trong buổi học này
-  const [makeupStudentIds, setMakeupStudentIds] = useState<string[]>([]);
+  const hasUserSelectedClassRef = useRef<boolean>(false);
+  const hasUserSelectedDateRef = useRef<boolean>(false);
 
-  // Modal State: Thêm học viên / Học bù
+  // Danh sách ID học viên học bù và học thử trong buổi học này
+  const [makeupStudentIds, setMakeupStudentIds] = useState<string[]>([]);
+  const [trialStudentIds, setTrialStudentIds] = useState<string[]>([]);
+
+  // Modal State: Thêm học viên / Học bù / Học thử
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [addTab, setAddTab] = useState<"MAKEUP" | "OFFICIAL">("MAKEUP");
+  const [addTab, setAddTab] = useState<"MAKEUP" | "TRIAL" | "OFFICIAL">("TRIAL");
   const [addMode, setAddMode] = useState<"SELECT" | "CREATE">("SELECT");
   const [studentSearchKeyword, setStudentSearchKeyword] = useState("");
   const [newStudentForm, setNewStudentForm] = useState({
@@ -249,27 +142,43 @@ function AttendanceContent() {
 
       const paramClassId = searchParams.get("classId");
       let targetClass: ClassroomData | undefined;
+      let reason: SmartClassReason | null = null;
 
       if (paramClassId && myClasses.some((c) => c.id === paramClassId)) {
         targetClass = myClasses.find((c) => c.id === paramClassId);
       } else {
-        const todayDay = new Date().getDay();
-        const todayClass = myClasses.find((c) => parseScheduleInfo(c.schedule).days.includes(todayDay));
-        targetClass = todayClass || myClasses[0];
+        const smart = pickSmartClass(myClasses);
+        targetClass = smart.targetClass;
+        reason = smart.reason;
       }
 
       if (targetClass) {
-        setSelectedClassId((prev) => (myClasses.some((c) => c.id === prev) ? prev : targetClass!.id));
-        const smartDate = getSmartSessionDate(targetClass.schedule);
-        setSessionDate((prev) => prev || smartDate);
+        if (paramClassId && myClasses.some((c) => c.id === paramClassId)) {
+          setSelectedClassId(targetClass.id);
+          setAutoClassReason(null);
+          if (!hasUserSelectedDateRef.current) {
+            const smartDate = getSmartSessionDate(targetClass.schedule);
+            setSessionDate(smartDate);
+            setSelectedMonth(smartDate.slice(0, 7));
+          }
+        } else if (!hasUserSelectedClassRef.current) {
+          setSelectedClassId(targetClass.id);
+          setAutoClassReason(reason);
+          if (!hasUserSelectedDateRef.current) {
+            const smartDate = getSmartSessionDate(targetClass.schedule);
+            setSessionDate(smartDate);
+            setSelectedMonth(smartDate.slice(0, 7));
+          }
+        }
       }
     };
 
     updateDisplay();
     dataStore.syncWithDatabase().then(() => {
       updateDisplay();
+      setDataRefreshTrigger((prev) => prev + 1);
     });
-  }, [searchParams, dataRefreshTrigger]);
+  }, [searchParams]);
 
   // Lớp đang chọn
   const selectedClass = classes.find((c) => c.id === selectedClassId) || classes[0];
@@ -280,15 +189,29 @@ function AttendanceContent() {
     return dataStore.students.filter((s) => s.status !== "DELETED" && s.classIds.includes(selectedClass.id));
   }, [selectedClass, dataRefreshTrigger]);
 
-  // Danh sách học viên học bù trong buổi này
+  // Danh sách học viên học bù trong buổi này (chưa thuộc danh sách chính thức)
   const makeupStudents = useMemo(() => {
-    return dataStore.students.filter((s) => makeupStudentIds.includes(s.id));
-  }, [makeupStudentIds, dataRefreshTrigger]);
+    return dataStore.students.filter(
+      (s) => makeupStudentIds.includes(s.id) && !classStudents.some((cs) => cs.id === s.id)
+    );
+  }, [makeupStudentIds, classStudents, dataRefreshTrigger]);
 
-  // Toàn bộ học sinh tham gia buổi học hôm nay (học sinh chính thức + học sinh học bù)
+  // Danh sách học viên học thử trong buổi này (chưa thuộc danh sách chính thức)
+  const trialStudents = useMemo(() => {
+    return dataStore.students.filter(
+      (s) => trialStudentIds.includes(s.id) && !classStudents.some((cs) => cs.id === s.id)
+    );
+  }, [trialStudentIds, classStudents, dataRefreshTrigger]);
+
+  // Toàn bộ học sinh tham gia buổi học hôm nay (chính thức + học bù + học thử)
   const sessionStudents = useMemo(() => {
-    return [...classStudents, ...makeupStudents];
-  }, [classStudents, makeupStudents]);
+    const seen = new Set<string>();
+    return [...classStudents, ...makeupStudents, ...trialStudents].filter((s) => {
+      if (seen.has(s.id)) return false;
+      seen.add(s.id);
+      return true;
+    });
+  }, [classStudents, makeupStudents, trialStudents]);
 
   // State điểm danh hiện tại: studentId -> { status, note, hasBook, books, hasLunch, lunchFee, hasOther, otherFeeTitle, otherFeePrice, surchargeOpen }
   const [records, setRecords] = useState<
@@ -320,11 +243,16 @@ function AttendanceContent() {
       (s) => s.classId === selectedClass.id && s.date === sessionDate
     );
 
-    // Xác định học viên học bù từ buổi học đã lưu trước đó (nếu có)
+    // Xác định học viên học thử & học bù từ buổi học đã lưu trước đó (nếu có)
     const initialMakeupIds: string[] = [];
+    const initialTrialIds: string[] = [];
     if (existingSession) {
       existingSession.records.forEach((rec) => {
-        if (!classStudents.some((cs) => cs.id === rec.studentId)) {
+        if (isTrialRecord(rec)) {
+          if (!initialTrialIds.includes(rec.studentId)) {
+            initialTrialIds.push(rec.studentId);
+          }
+        } else if (!classStudents.some((cs) => cs.id === rec.studentId)) {
           if (!initialMakeupIds.includes(rec.studentId)) {
             initialMakeupIds.push(rec.studentId);
           }
@@ -332,9 +260,13 @@ function AttendanceContent() {
       });
     }
     setMakeupStudentIds(initialMakeupIds);
+    setTrialStudentIds(initialTrialIds);
 
-    const makeupStds = dataStore.students.filter((s) => initialMakeupIds.includes(s.id));
-    const allStds = [...classStudents, ...makeupStds];
+    const extraIds = Array.from(new Set([...initialMakeupIds, ...initialTrialIds]));
+    const extraStds = dataStore.students.filter(
+      (s) => extraIds.includes(s.id) && !classStudents.some((cs) => cs.id === s.id)
+    );
+    const allStds = [...classStudents, ...extraStds];
 
     const initial: Record<
       string,
@@ -358,8 +290,9 @@ function AttendanceContent() {
       setTopic(existingSession.topic || "");
       allStds.forEach((std) => {
         const r = existingSession.records.find((rec) => rec.studentId === std.id);
-        const isMakeup = initialMakeupIds.includes(std.id);
-        const notInOriginalSession = !r && !isMakeup;
+        const isTrial = initialTrialIds.includes(std.id);
+        const isMakeup = !isTrial && initialMakeupIds.includes(std.id);
+        const notInOriginalSession = !r && !isMakeup && !isTrial;
         const parsedBooks = parseRecordBooks(r);
         const hasBook = parsedBooks.length > 0;
         const hasLunch = !!(r?.lunchFee && r.lunchFee > 0);
@@ -367,7 +300,7 @@ function AttendanceContent() {
 
         initial[std.id] = {
           status: r ? r.status : "ABSENT",
-          note: r?.coachNote || (isMakeup ? "Học bù" : ""),
+          note: r?.coachNote || (isTrial ? TRIAL_NOTE_TAG : isMakeup ? "Học bù" : ""),
           hasBook,
           books: hasBook ? parsedBooks : [{ title: STANDARD_BOOKS[0].title, price: STANDARD_BOOKS[0].price }],
           hasLunch,
@@ -381,12 +314,13 @@ function AttendanceContent() {
       });
     } else {
       allStds.forEach((std) => {
-        const isMakeup = initialMakeupIds.includes(std.id);
+        const isTrial = initialTrialIds.includes(std.id);
+        const isMakeup = !isTrial && initialMakeupIds.includes(std.id);
         const joinedDate = std.classJoinedDates?.[selectedClass.id];
-        const isBeforeJoinDate = Boolean(!isMakeup && joinedDate && sessionDate < joinedDate);
+        const isBeforeJoinDate = Boolean(!isMakeup && !isTrial && joinedDate && sessionDate < joinedDate);
         initial[std.id] = {
           status: isBeforeJoinDate ? "ABSENT" : "PRESENT",
-          note: isMakeup ? "Học bù" : "",
+          note: isTrial ? TRIAL_NOTE_TAG : isMakeup ? "Học bù" : "",
           hasBook: false,
           books: [{ title: STANDARD_BOOKS[0].title, price: STANDARD_BOOKS[0].price }],
           hasLunch: false,
@@ -401,13 +335,14 @@ function AttendanceContent() {
     }
 
     setRecords(initial);
-  }, [selectedClassId, sessionDate, selectedClass, classStudents.length]);
+  }, [selectedClassId, sessionDate, selectedClass?.id]);
 
   const getDefaultRecord = (studentId: string) => {
-    const isMakeup = makeupStudentIds.includes(studentId);
+    const isTrial = trialStudentIds.includes(studentId);
+    const isMakeup = !isTrial && makeupStudentIds.includes(studentId);
     return {
       status: "PRESENT" as const,
-      note: isMakeup ? "Học bù" : "",
+      note: isTrial ? TRIAL_NOTE_TAG : isMakeup ? "Học bù" : "",
       hasBook: false,
       books: [{ title: STANDARD_BOOKS[0].title, price: STANDARD_BOOKS[0].price }],
       hasLunch: false,
@@ -669,9 +604,12 @@ function AttendanceContent() {
         const finalStatus: "PRESENT" | "ABSENT" =
           current?.status === "ABSENT" ? "ABSENT" : "PRESENT";
 
-        const isMakeup = makeupStudentIds.includes(std.id);
+        const isTrial = trialStudentIds.includes(std.id);
+        const isMakeup = !isTrial && makeupStudentIds.includes(std.id);
         let note = current?.note || "";
-        if (isMakeup && !note.includes("Học bù")) {
+        if (isTrial && !note.toLowerCase().includes("[học thử]")) {
+          note = note ? `${TRIAL_NOTE_TAG} ${note}` : TRIAL_NOTE_TAG;
+        } else if (isMakeup && !note.includes("Học bù")) {
           note = note ? `[Học bù] ${note}` : "[Học bù]";
         }
 
@@ -684,6 +622,7 @@ function AttendanceContent() {
           sessionId: `sess-${selectedClass.id}-${sessionDate}`,
           studentId: std.id,
           status: finalStatus,
+          isTrial,
           coachNote: note,
           bookTitle: serializedBooks.bookTitle,
           bookPrice: serializedBooks.bookPrice,
@@ -711,7 +650,7 @@ function AttendanceContent() {
       dataStore.sessions.push(newSession);
     }
 
-    // Tự động tính toán lại toàn bộ học phí (bao gồm cả học sinh học bù)
+    // Tự động tính toán lại toàn bộ học phí (miễn phí buổi học thử, tính phí học bù & chính thức)
     const dateObj = new Date(sessionDate);
     dataStore.recalculateAllInvoices(dateObj.getMonth() + 1, dateObj.getFullYear());
     dataStore.saveToLocalStorage();
@@ -743,13 +682,14 @@ function AttendanceContent() {
   };
 
   // -------------------------------------------------------------
-  // XỬ LÝ THÊM HỌC VIÊN TRỰC TIẾP (HỌC BÙ HOẶC CHÍNH THỨC)
+  // XỬ LÝ THÊM HỌC VIÊN TRỰC TIẾP (HỌC BÙ, HỌC THỬ HOẶC CHÍNH THỨC)
   // -------------------------------------------------------------
   const handleAddExistingStudent = async (student: StudentData) => {
     if (!selectedClass) return;
 
     if (addTab === "MAKEUP") {
       // Thêm học bù: CHỈ tham gia buổi này, KHÔNG thêm vào danh sách lớp
+      setTrialStudentIds((prev) => prev.filter((id) => id !== student.id));
       if (!makeupStudentIds.includes(student.id)) {
         setMakeupStudentIds((prev) => [...prev, student.id]);
       }
@@ -763,11 +703,33 @@ function AttendanceContent() {
       }));
       setIsAddModalOpen(false);
       showToast(`Đã thêm học viên "${student.fullName}" vào buổi học này với tư cách HỌC BÙ!`);
+    } else if (addTab === "TRIAL") {
+      // Thêm học thử: CHỈ tham gia buổi này (miễn phí), KHÔNG thêm vào danh sách chính thức của lớp
+      setMakeupStudentIds((prev) => prev.filter((id) => id !== student.id));
+      if (!trialStudentIds.includes(student.id)) {
+        setTrialStudentIds((prev) => [...prev, student.id]);
+      }
+      setRecords((prev) => ({
+        ...prev,
+        [student.id]: {
+          ...getDefaultRecord(student.id),
+          status: "PRESENT",
+          note: TRIAL_NOTE_TAG,
+        },
+      }));
+      setIsAddModalOpen(false);
+      showToast(`Đã thêm "${student.fullName}" vào buổi học với tư cách HỌC THỬ (miễn phí)!`);
     } else {
       // Thêm chính thức vào lớp
+      setMakeupStudentIds((prev) => prev.filter((id) => id !== student.id));
+      setTrialStudentIds((prev) => prev.filter((id) => id !== student.id));
       const updatedClassIds = Array.from(new Set([...student.classIds, selectedClass.id]));
       student.classIds = updatedClassIds;
-      await dataStore.updateStudent(student.id, { classIds: updatedClassIds });
+      const statusUpdate = student.status === "TRIAL" ? { status: "ACTIVE" as const } : {};
+      if (student.status === "TRIAL") {
+        student.status = "ACTIVE";
+      }
+      await dataStore.updateStudent(student.id, { classIds: updatedClassIds, ...statusUpdate });
       setRecords((prev) => ({
         ...prev,
         [student.id]: {
@@ -780,6 +742,30 @@ function AttendanceContent() {
       setIsAddModalOpen(false);
       showToast(`Đã thêm học viên "${student.fullName}" vào danh sách chính thức của lớp!`);
     }
+  };
+
+  // Chuyển nhanh học viên học thử sang chính thức (buổi hiện tại vẫn giữ học thử miễn phí, tính phí từ buổi sau)
+  const handleConvertTrialToOfficial = async (student: StudentData) => {
+    if (!selectedClass) return;
+    if (
+      !window.confirm(
+        `Chuyển "${student.fullName}" thành học viên CHÍNH THỨC của lớp "${selectedClass.name}"?\n(Buổi học thử hôm nay vẫn miễn phí; hệ thống sẽ tính phí từ buổi học sau.)`
+      )
+    ) {
+      return;
+    }
+
+    const updatedClassIds = Array.from(new Set([...student.classIds, selectedClass.id]));
+    student.classIds = updatedClassIds;
+    if (student.status === "TRIAL") {
+      student.status = "ACTIVE";
+    }
+    await dataStore.updateStudent(student.id, {
+      classIds: updatedClassIds,
+      ...(student.status === "ACTIVE" ? { status: "ACTIVE" } : {}),
+    });
+    setDataRefreshTrigger((prev) => prev + 1);
+    showToast(`Đã chuyển "${student.fullName}" vào lớp chính thức (bắt đầu tính phí từ buổi sau)!`);
   };
 
   const handleCreateStudent = async (e: React.FormEvent) => {
@@ -806,14 +792,16 @@ function AttendanceContent() {
         notes: newStudentForm.notes.trim() ? `[Học bù] ${newStudentForm.notes.trim()}` : "[Học bù]",
         classIds: [], // Không thêm classId của lớp này!
         customFeePerSession: customFee,
+        status: "ACTIVE",
       };
 
-      await dataStore.addStudent(newStudent);
-      setMakeupStudentIds((prev) => [...prev, newStudent.id]);
+      const created = await dataStore.addStudent(newStudent);
+      const createdId = created.id;
+      setMakeupStudentIds((prev) => [...prev, createdId]);
       setRecords((prev) => ({
         ...prev,
-        [newStudent.id]: {
-          ...getDefaultRecord(newStudent.id),
+        [createdId]: {
+          ...getDefaultRecord(createdId),
           status: "PRESENT",
           note: "[Học bù]",
         },
@@ -828,7 +816,45 @@ function AttendanceContent() {
         customFee: "",
         notes: "",
       });
-      showToast(`Đã tạo học viên "${newStudent.fullName}" và thêm vào buổi học này (Học bù)!`);
+      showToast(`Đã tạo học viên "${created.fullName}" và thêm vào buổi học này (Học bù)!`);
+    } else if (addTab === "TRIAL") {
+      // Tạo học sinh học thử mới: chưa đưa vào classIds chính thức của lớp, đánh dấu status = TRIAL
+      const newStudent: StudentData = {
+        id: `std-${Date.now()}`,
+        code: `HS${String(birthYear).slice(-2)}`,
+        fullName: newStudentForm.fullName.trim(),
+        birthYear,
+        parentName: newStudentForm.parentName.trim() || "Phụ huynh",
+        parentPhone: newStudentForm.parentPhone.trim(),
+        currentLevel: selectedClass.level,
+        notes: newStudentForm.notes.trim() ? `${TRIAL_NOTE_TAG} ${newStudentForm.notes.trim()}` : TRIAL_NOTE_TAG,
+        classIds: [],
+        customFeePerSession: customFee,
+        status: "TRIAL",
+      };
+
+      const created = await dataStore.addStudent(newStudent);
+      const createdId = created.id;
+      setTrialStudentIds((prev) => [...prev, createdId]);
+      setRecords((prev) => ({
+        ...prev,
+        [createdId]: {
+          ...getDefaultRecord(createdId),
+          status: "PRESENT",
+          note: TRIAL_NOTE_TAG,
+        },
+      }));
+
+      setIsAddModalOpen(false);
+      setNewStudentForm({
+        fullName: "",
+        birthYear: 2018,
+        parentName: "",
+        parentPhone: "",
+        customFee: "",
+        notes: "",
+      });
+      showToast(`Đã tạo học viên học thử "${created.fullName}" (Miễn phí buổi đầu)!`);
     } else {
       // Tạo học sinh mới và thêm CHÍNH THỨC vào lớp
       const newStudent: StudentData = {
@@ -842,13 +868,15 @@ function AttendanceContent() {
         notes: newStudentForm.notes.trim(),
         classIds: [selectedClass.id],
         customFeePerSession: customFee,
+        status: "ACTIVE",
       };
 
-      await dataStore.addStudent(newStudent);
+      const created = await dataStore.addStudent(newStudent);
+      const createdId = created.id;
       setRecords((prev) => ({
         ...prev,
-        [newStudent.id]: {
-          ...getDefaultRecord(newStudent.id),
+        [createdId]: {
+          ...getDefaultRecord(createdId),
           status: "PRESENT",
           note: "",
         },
@@ -864,7 +892,7 @@ function AttendanceContent() {
         customFee: "",
         notes: "",
       });
-      showToast(`Đã tạo học viên mới "${newStudent.fullName}" và thêm vào lớp!`);
+      showToast(`Đã tạo học viên mới "${created.fullName}" và thêm vào lớp!`);
     }
   };
 
@@ -914,9 +942,21 @@ function AttendanceContent() {
   // XỬ LÝ XÓA HỌC VIÊN TRỰC TIẾP
   // -------------------------------------------------------------
   const handleDeleteStudent = async (student: StudentData) => {
-    const isMakeup = makeupStudentIds.includes(student.id);
+    const isTrial = trialStudentIds.includes(student.id) && !classStudents.some((cs) => cs.id === student.id);
+    const isMakeup = !isTrial && makeupStudentIds.includes(student.id);
 
-    if (isMakeup) {
+    if (isTrial) {
+      // Học sinh học thử: Chỉ cần xóa khỏi buổi học hiện tại
+      if (window.confirm(`Xóa học viên học thử "${student.fullName}" khỏi buổi học ngày ${sessionDate}?`)) {
+        setTrialStudentIds((prev) => prev.filter((id) => id !== student.id));
+        setRecords((prev) => {
+          const next = { ...prev };
+          delete next[student.id];
+          return next;
+        });
+        showToast(`Đã xóa học viên học thử "${student.fullName}" khỏi buổi học này!`);
+      }
+    } else if (isMakeup) {
       // Học sinh học bù: Chỉ cần xóa khỏi buổi học hiện tại
       if (window.confirm(`Xóa học sinh học bù "${student.fullName}" khỏi buổi học ngày ${sessionDate}?`)) {
         setMakeupStudentIds((prev) => prev.filter((id) => id !== student.id));
@@ -999,11 +1039,23 @@ function AttendanceContent() {
     .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
   const handleSelectClass = (classId: string) => {
+    hasUserSelectedClassRef.current = true;
+    hasUserSelectedDateRef.current = false;
+    setAutoClassReason(null);
     setSelectedClassId(classId);
     const target = classes.find((c) => c.id === classId);
     if (target) {
       const smartDate = getSmartSessionDate(target.schedule);
       setSessionDate(smartDate);
+      setSelectedMonth(smartDate.slice(0, 7));
+    }
+  };
+
+  const handlePickSessionDate = (dateStr: string) => {
+    hasUserSelectedDateRef.current = true;
+    setSessionDate(dateStr);
+    if (dateStr && dateStr.length >= 7) {
+      setSelectedMonth(dateStr.slice(0, 7));
     }
   };
 
@@ -1030,7 +1082,7 @@ function AttendanceContent() {
     setSelectedMonth(`${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, "0")}`);
   };
 
-  const todayStr = new Date().toISOString().split("T")[0];
+  const todayStr = formatLocalDate(new Date());
 
   return (
     <div className="space-y-6">
@@ -1041,7 +1093,7 @@ function AttendanceContent() {
             Điểm Danh Buổi Học
           </h1>
           <p className="mt-0.5 text-xs text-slate-500">
-            Học viên Có mặt tính phí, Vắng mặt không tính phí. Hỗ trợ học sinh học bù và quản lý học viên trực tiếp.
+            Học viên Có mặt tính phí, Vắng mặt không tính phí. Hỗ trợ học bù, học thử miễn phí buổi đầu và quản lý học viên trực tiếp.
           </p>
         </div>
 
@@ -1051,7 +1103,7 @@ function AttendanceContent() {
             className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 rounded border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50 active:scale-95 transition-all"
           >
             <UserPlus className="h-4 w-4 text-brand-primary" />
-            <span>Thêm Học Viên / Học Bù</span>
+            <span>Thêm HV / Bù / Thử</span>
           </button>
           <button
             onClick={handleSaveAttendance}
@@ -1120,11 +1172,20 @@ function AttendanceContent() {
                   <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-xs font-bold text-emerald-400 border border-emerald-500/30">
                     {selectedClass?.schedule}
                   </span>
+                  {autoClassReason && autoClassReason !== "FALLBACK" && (
+                    <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-300 border border-amber-400/30">
+                      {autoClassReason === "HAPPENING"
+                        ? "⚡ Tự động chọn lớp đang diễn ra"
+                        : autoClassReason === "RECENTLY_ENDED"
+                        ? "⏱️ Tự động chọn lớp vừa kết thúc gần nhất"
+                        : "📅 Tự động chọn lớp sắp diễn ra"}
+                    </span>
+                  )}
                 </div>
                 <p className="mt-0.5 text-xs text-slate-300 flex items-center gap-1.5">
                   <Sparkles className="h-3.5 w-3.5 text-amber-400" />
                   <span>
-                    Hệ thống tự động nhảy đến buổi học đúng thứ & giờ học theo lịch của lớp.
+                    Hệ thống tự động nhảy đến lớp đang học (hoặc vừa kết thúc gần nhất) và đúng ngày theo lịch.
                   </span>
                 </p>
               </div>
@@ -1157,7 +1218,7 @@ function AttendanceContent() {
               {scheduleStatus.status !== "NOT_TODAY" && sessionDate !== todayStr && (
                 <button
                   type="button"
-                  onClick={() => setSessionDate(todayStr)}
+                  onClick={() => handlePickSessionDate(todayStr)}
                   className="rounded bg-brand-primary px-2.5 py-1 text-xs font-semibold text-white hover:bg-brand-primary-hover shadow-xs transition-all"
                 >
                   Về Ca Hôm Nay
@@ -1223,7 +1284,7 @@ function AttendanceContent() {
                     <button
                       key={item.dateStr}
                       type="button"
-                      onClick={() => setSessionDate(item.dateStr)}
+                      onClick={() => handlePickSessionDate(item.dateStr)}
                       className={`flex-shrink-0 flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-medium transition-all shadow-xs ${
                         isSelected
                           ? "bg-brand-primary text-white shadow-brand-primary/20"
@@ -1285,7 +1346,7 @@ function AttendanceContent() {
                   <input
                     type="date"
                     value={sessionDate}
-                    onChange={(e) => setSessionDate(e.target.value)}
+                    onChange={(e) => handlePickSessionDate(e.target.value)}
                     className="w-full rounded border border-slate-200 bg-slate-50/50 p-2 text-xs font-medium text-slate-900 focus:border-brand-primary focus:bg-white focus:outline-none"
                   />
                 </div>
@@ -1309,9 +1370,16 @@ function AttendanceContent() {
               <div className="flex flex-wrap items-center gap-3">
                 <span className="font-medium text-slate-600">
                   Sĩ số buổi này: <strong className="text-slate-900">{sessionStudents.length} học viên</strong>
-                  {makeupStudents.length > 0 && (
-                    <span className="ml-1 text-purple-700 font-semibold">
-                      ({classStudents.length} chính thức + {makeupStudents.length} học bù)
+                  {(makeupStudents.length > 0 || trialStudents.length > 0) && (
+                    <span className="ml-1 font-semibold text-slate-700">
+                      ({classStudents.length} chính thức
+                      {makeupStudents.length > 0 && (
+                        <span className="text-purple-700"> + {makeupStudents.length} học bù</span>
+                      )}
+                      {trialStudents.length > 0 && (
+                        <span className="text-sky-700"> + {trialStudents.length} học thử</span>
+                      )}
+                      )
                     </span>
                   )}
                 </span>
@@ -1353,16 +1421,21 @@ function AttendanceContent() {
           <div className="rounded-md bg-white shadow-xs border border-slate-200/80 overflow-hidden">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-100 p-3.5 gap-2 bg-slate-50/50">
               <div>
-                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2 flex-wrap">
                   <span>Danh Sách Điểm Danh Buổi Học ({sessionStudents.length} Học Viên)</span>
                   {makeupStudents.length > 0 && (
                     <span className="rounded bg-purple-100 px-1.5 py-0.5 text-[10px] font-bold text-purple-800 border border-purple-200">
                       {makeupStudents.length} học bù
                     </span>
                   )}
+                  {trialStudents.length > 0 && (
+                    <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800 border border-sky-200">
+                      {trialStudents.length} học thử
+                    </span>
+                  )}
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Chạm vào nút trạng thái để chuyển đổi [Có mặt] / [Vắng]. Bạn có thể sửa hoặc xóa học viên trực tiếp trên danh sách.
+                  Chạm vào nút trạng thái để chuyển đổi [Có mặt] / [Vắng]. Học viên học thử được miễn phí học phí buổi đầu.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -1372,7 +1445,7 @@ function AttendanceContent() {
                   className="inline-flex items-center gap-1.5 rounded border border-brand-primary/40 bg-brand-primary/10 px-2.5 py-1 text-xs font-semibold text-brand-primary hover:bg-brand-primary/20 transition-all active:scale-95"
                 >
                   <UserPlus className="h-3.5 w-3.5" />
-                  <span>Thêm Học Viên / Học Bù</span>
+                  <span>Thêm HV / Bù / Thử</span>
                 </button>
                 <button
                   type="button"
@@ -1406,19 +1479,23 @@ function AttendanceContent() {
             <div className="divide-y divide-slate-100">
               {sessionStudents.length === 0 ? (
                 <div className="p-8 text-center text-xs text-slate-400">
-                  Chưa có học viên nào trong buổi học này. Hãy bấm <strong>&ldquo;+ Thêm Học Viên / Học Bù&rdquo;</strong> ở trên để thêm học sinh.
+                  Chưa có học viên nào trong buổi học này. Hãy bấm <strong>&ldquo;+ Thêm HV / Bù / Thử&rdquo;</strong> ở trên để thêm học sinh.
                 </div>
               ) : (
                 sessionStudents.map((std, index) => {
                   const isPresent = records[std.id]?.status === "PRESENT";
                   const currentNote = records[std.id]?.note || "";
-                  const isMakeup = makeupStudentIds.includes(std.id);
+                  const isOfficialInClass = classStudents.some((cs) => cs.id === std.id);
+                  const isTrial = trialStudentIds.includes(std.id);
+                  const isMakeup = !isTrial && makeupStudentIds.includes(std.id);
 
                   return (
                     <div
                       key={std.id}
                       className={`flex flex-col gap-3 p-3.5 transition-colors sm:flex-row sm:items-center sm:justify-between ${
-                        isMakeup
+                        isTrial
+                          ? "bg-sky-50/40 hover:bg-sky-50/60 border-l-4 border-l-sky-500"
+                          : isMakeup
                           ? "bg-purple-50/30 hover:bg-purple-50/50 border-l-4 border-l-purple-500"
                           : isPresent
                           ? "bg-white hover:bg-slate-50/70"
@@ -1441,6 +1518,22 @@ function AttendanceContent() {
                               <span className="font-mono text-[11px] font-semibold text-slate-400">
                                 ({std.code})
                               </span>
+                              {isTrial && (
+                                <span className="inline-flex items-center gap-1 rounded bg-sky-100 border border-sky-300 px-1.5 py-0.5 text-[10px] font-bold text-sky-800">
+                                  🎁 Học thử (Miễn phí 0đ)
+                                </span>
+                              )}
+                              {isTrial && !isOfficialInClass && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleConvertTrialToOfficial(std)}
+                                  className="inline-flex items-center gap-1 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-emerald-700 transition-colors shadow-2xs"
+                                  title="Chuyển học viên vào lớp chính thức (bắt đầu tính phí từ buổi học sau)"
+                                >
+                                  <span>Vào chính thức</span>
+                                  <ArrowRight className="h-2.5 w-2.5" />
+                                </button>
+                              )}
                               {isMakeup && (
                                 <span className="inline-flex items-center gap-1 rounded bg-purple-100 border border-purple-300 px-1.5 py-0.5 text-[10px] font-bold text-purple-800">
                                   ✨ Học bù (1 buổi)
@@ -1483,7 +1576,7 @@ function AttendanceContent() {
                             type="button"
                             onClick={() => handleDeleteStudent(std)}
                             className="rounded p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                            title={isMakeup ? "Xóa khỏi buổi học này" : "Xóa khỏi danh sách lớp"}
+                            title={isTrial || isMakeup ? "Xóa khỏi buổi học này" : "Xóa khỏi danh sách lớp"}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -1835,7 +1928,7 @@ function AttendanceContent() {
                   return (
                     <div
                       key={sess.id}
-                      onClick={() => setSessionDate(sess.date)}
+                      onClick={() => handlePickSessionDate(sess.date)}
                       className={`flex cursor-pointer items-center justify-between py-2.5 px-2 transition-colors hover:bg-slate-50 ${
                         isCurrentDate ? "bg-emerald-50/60 font-semibold rounded text-emerald-950" : "rounded"
                       }`}
@@ -1897,41 +1990,59 @@ function AttendanceContent() {
               </button>
             </div>
 
-            {/* Tab: HỌC BÙ vs HỌC VIÊN CHÍNH THỨC */}
-            <div className="grid grid-cols-2 p-2.5 gap-2 bg-slate-100 border-b border-slate-200 text-xs font-semibold">
+            {/* Tab: HỌC BÙ vs HỌC THỬ vs HỌC VIÊN CHÍNH THỨC */}
+            <div className="grid grid-cols-3 p-2.5 gap-1.5 bg-slate-100 border-b border-slate-200 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setAddTab("TRIAL")}
+                className={`py-1.5 px-2 rounded transition-all flex items-center justify-center gap-1.5 ${
+                  addTab === "TRIAL"
+                    ? "bg-sky-600 text-white shadow-xs"
+                    : "text-slate-600 hover:bg-white/60"
+                }`}
+              >
+                <Gift className="h-3.5 w-3.5" />
+                <span>Học Thử (Miễn Phí)</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setAddTab("MAKEUP")}
-                className={`py-1.5 px-3 rounded transition-all flex items-center justify-center gap-1.5 ${
+                className={`py-1.5 px-2 rounded transition-all flex items-center justify-center gap-1.5 ${
                   addTab === "MAKEUP"
                     ? "bg-purple-600 text-white shadow-xs"
                     : "text-slate-600 hover:bg-white/60"
                 }`}
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>Học Bù (Chỉ Buổi Này)</span>
+                <span>Học Bù (1 Buổi)</span>
               </button>
               <button
                 type="button"
                 onClick={() => setAddTab("OFFICIAL")}
-                className={`py-1.5 px-3 rounded transition-all flex items-center justify-center gap-1.5 ${
+                className={`py-1.5 px-2 rounded transition-all flex items-center justify-center gap-1.5 ${
                   addTab === "OFFICIAL"
                     ? "bg-brand-primary text-white shadow-xs"
                     : "text-slate-600 hover:bg-white/60"
                 }`}
               >
                 <Users className="h-3.5 w-3.5" />
-                <span>Vào Lớp Chính Thức</span>
+                <span>Vào Chính Thức</span>
               </button>
             </div>
 
             {/* Note banner explaining the choice */}
             <div className={`p-2.5 text-xs border-b ${
-              addTab === "MAKEUP"
+              addTab === "TRIAL"
+                ? "bg-sky-50 text-sky-950 border-sky-200"
+                : addTab === "MAKEUP"
                 ? "bg-purple-50 text-purple-900 border-purple-200"
                 : "bg-emerald-50 text-emerald-900 border-emerald-200"
             }`}>
-              {addTab === "MAKEUP" ? (
+              {addTab === "TRIAL" ? (
+                <p>
+                  🎁 <strong>Chế độ Học Thử:</strong> Buổi học thử đầu tiên <strong>miễn phí 100% học phí</strong>. Học viên chưa được thêm vào danh sách chính thức của lớp; từ buổi sau nếu tiếp tục học sẽ bắt đầu tính phí.
+                </p>
+              ) : addTab === "MAKEUP" ? (
                 <p>
                   ⭐ <strong>Chế độ Học Bù:</strong> Học sinh này sẽ chỉ tham gia và ghi nhận điểm danh ở buổi học ngày {sessionDate}, <strong>không bị thêm</strong> vào danh sách cố định của lớp.
                 </p>
@@ -1986,33 +2097,57 @@ function AttendanceContent() {
                         Không tìm thấy học sinh phù hợp nào để thêm.
                       </div>
                     ) : (
-                      candidateStudents.slice(0, 30).map((std) => (
-                        <div
-                          key={std.id}
-                          className="flex items-center justify-between p-2.5 hover:bg-slate-50 transition-colors"
-                        >
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="text-xs font-bold text-slate-900">{std.fullName}</span>
-                              <span className="text-[10px] font-mono text-slate-400">({std.code})</span>
-                            </div>
-                            <p className="text-[11px] text-slate-500">
-                              SĐT: {std.parentPhone} • Trình độ: {std.currentLevel}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleAddExistingStudent(std)}
-                            className={`rounded px-2.5 py-1 text-xs font-semibold transition-all ${
-                              addTab === "MAKEUP"
-                                ? "bg-purple-600 text-white hover:bg-purple-700"
-                                : "bg-brand-primary text-white hover:bg-brand-primary-hover"
-                            }`}
+                      candidateStudents.slice(0, 30).map((std) => {
+                        const trialHistory = addTab === "TRIAL" ? hasUsedFreeTrial(std.id) : { used: false };
+                        return (
+                          <div
+                            key={std.id}
+                            className="flex items-center justify-between gap-2 p-2.5 hover:bg-slate-50 transition-colors"
                           >
-                            {addTab === "MAKEUP" ? "Chọn Học Bù" : "Thêm Vào Lớp"}
-                          </button>
-                        </div>
-                      ))
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-xs font-bold text-slate-900">{std.fullName}</span>
+                                <span className="text-[10px] font-mono text-slate-400">({std.code})</span>
+                                {std.status === "TRIAL" && (
+                                  <span className="rounded bg-sky-50 border border-sky-200 px-1 py-0.2 text-[10px] font-semibold text-sky-700">
+                                    Học thử
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-slate-500">
+                                SĐT: {std.parentPhone || "Trống"} • Trình độ: {std.currentLevel || "Nhập môn"}
+                              </p>
+                              {trialHistory.used && (
+                                <p className="mt-0.5 text-[10px] font-semibold text-amber-700">
+                                  ⚠️ Đã dùng 1 buổi học thử miễn phí ({trialHistory.date}
+                                  {trialHistory.className ? ` - ${trialHistory.className}` : ""}). Buổi sau cần tính phí.
+                                </p>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleAddExistingStudent(std)}
+                              className={`flex-shrink-0 rounded px-2.5 py-1 text-xs font-semibold transition-all ${
+                                addTab === "TRIAL"
+                                  ? trialHistory.used
+                                    ? "bg-amber-600 text-white hover:bg-amber-700"
+                                    : "bg-sky-600 text-white hover:bg-sky-700"
+                                  : addTab === "MAKEUP"
+                                  ? "bg-purple-600 text-white hover:bg-purple-700"
+                                  : "bg-brand-primary text-white hover:bg-brand-primary-hover"
+                              }`}
+                            >
+                              {addTab === "TRIAL"
+                                ? trialHistory.used
+                                  ? "Vẫn Cho Thử"
+                                  : "Chọn Học Thử"
+                                : addTab === "MAKEUP"
+                                ? "Chọn Học Bù"
+                                : "Thêm Vào Lớp"}
+                            </button>
+                          </div>
+                        );
+                      })
                     )}
                   </div>
                 </div>
@@ -2084,7 +2219,11 @@ function AttendanceContent() {
                       type="text"
                       value={newStudentForm.notes}
                       onChange={(e) => setNewStudentForm({ ...newStudentForm, notes: e.target.value })}
-                      placeholder="VD: Đổi lịch từ thứ 3 sang học bù..."
+                      placeholder={
+                        addTab === "TRIAL"
+                          ? "VD: Học thử buổi đầu theo giới thiệu..."
+                          : "VD: Đổi lịch từ thứ 3 sang học bù..."
+                      }
                       className="mt-1 w-full rounded border border-slate-200 bg-slate-50/50 p-2 text-xs text-slate-900 focus:border-brand-primary focus:bg-white focus:outline-none"
                     />
                   </div>
@@ -2100,12 +2239,18 @@ function AttendanceContent() {
                     <button
                       type="submit"
                       className={`rounded px-4 py-1.5 text-xs font-semibold text-white shadow-xs ${
-                        addTab === "MAKEUP"
+                        addTab === "TRIAL"
+                          ? "bg-sky-600 hover:bg-sky-700"
+                          : addTab === "MAKEUP"
                           ? "bg-purple-600 hover:bg-purple-700"
                           : "bg-brand-primary hover:bg-brand-primary-hover"
                       }`}
                     >
-                      {addTab === "MAKEUP" ? "Tạo & Thêm Học Bù" : "Tạo & Thêm Vào Lớp"}
+                      {addTab === "TRIAL"
+                        ? "Tạo & Thêm Học Thử"
+                        : addTab === "MAKEUP"
+                        ? "Tạo & Thêm Học Bù"
+                        : "Tạo & Thêm Vào Lớp"}
                     </button>
                   </div>
                 </form>

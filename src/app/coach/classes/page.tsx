@@ -283,7 +283,10 @@ export default function CoachClassesPage() {
 
     if (!std.classIds.includes(selectedClass.id)) {
       const updatedClassIds = [...std.classIds, selectedClass.id];
-      await dataStore.updateStudent(std.id, { classIds: updatedClassIds });
+      await dataStore.updateStudent(std.id, {
+        classIds: updatedClassIds,
+        ...(std.status === "TRIAL" ? { status: "ACTIVE" } : {}),
+      });
       const myClasses = getCoachClasses(currentCoachId, currentCoachEmail);
       const myClassIds = myClasses.map((c) => c.id);
       setStudents(dataStore.students.filter((s) => s.classIds.some((cid) => myClassIds.includes(cid))));

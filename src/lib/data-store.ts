@@ -141,7 +141,41 @@ export interface StudentData {
   address?: string; // Địa chỉ nhà
   school?: string; // Trường học
   joinDate?: string; // Ngày nhập học (YYYY-MM-DD)
-  status?: 'ACTIVE' | 'PAUSED' | 'DROPPED' | 'DELETED'; // Trạng thái học tập (DELETED = đã xóa ở hồ sơ, giữ lịch sử)
+  status?: 'ACTIVE' | 'PAUSED' | 'DROPPED' | 'DELETED' | 'TRIAL'; // Trạng thái học tập (TRIAL = học thử, DELETED = đã xóa ở hồ sơ, giữ lịch sử)
+}
+
+export const TRIAL_NOTE_TAG = "[Học thử]";
+
+/**
+ * Kiểm tra bản ghi điểm danh có phải buổi học thử miễn phí hay không
+ */
+export function isTrialRecord(rec?: { isTrial?: boolean; coachNote?: string | null }): boolean {
+  if (!rec) return false;
+  if (rec.isTrial === true) return true;
+  const note = (rec.coachNote || "").toLowerCase();
+  return note.includes("[học thử]");
+}
+
+/**
+ * Kiểm tra bản ghi điểm danh có tính học phí hay không (Có mặt và không phải buổi học thử)
+ */
+export function isPaidPresentRecord(rec?: { status?: string; isTrial?: boolean; coachNote?: string | null }): boolean {
+  if (!rec) return false;
+  return rec.status === "PRESENT" && !isTrialRecord(rec);
+}
+
+/**
+ * Kiểm tra học viên đã từng tham gia buổi học thử miễn phí (Có mặt) trước đó chưa
+ */
+export function hasUsedFreeTrial(studentId: string): { used: boolean; date?: string; className?: string } {
+  for (const sess of dataStore.sessions) {
+    const rec = sess.records.find((r) => r.studentId === studentId);
+    if (rec && rec.status === "PRESENT" && isTrialRecord(rec)) {
+      const cls = dataStore.classes.find((c) => c.id === sess.classId);
+      return { used: true, date: sess.date, className: cls?.name };
+    }
+  }
+  return { used: false };
 }
 
 export interface AttendanceRecordData {
@@ -149,6 +183,7 @@ export interface AttendanceRecordData {
   sessionId: string;
   studentId: string;
   status: 'PRESENT' | 'ABSENT';
+  isTrial?: boolean;
   coachNote?: string;
   // Phụ phí phát sách
   bookTitle?: string; // Tên sách được phát cho học viên
@@ -1244,36 +1279,36 @@ class InMemoryDataStore {
         (s) => s.status !== "DELETED" && s.classIds.includes(cls.id)
       );
 
-      // Lấy thêm những học sinh học bù hoặc học viên đã xóa hồ sơ nhưng vẫn có dữ liệu điểm danh/phụ phí trong tháng này
-      const makeupStudentIds = new Set<string>();
+      // Lấy thêm những học sinh học bù / học thử hoặc học viên đã xóa hồ sơ nhưng vẫn có dữ liệu điểm danh/phụ phí trong tháng này
+      const extraStudentIds = new Set<string>();
       classSessions.forEach((sess) => {
         sess.records.forEach((r) => {
           if (!regularStudents.some((s) => s.id === r.studentId)) {
             const st = this.students.find((s) => s.id === r.studentId);
-            const hasBillableData =
-              r.status === "PRESENT" ||
+            const hasPaidSession = isPaidPresentRecord(r);
+            const hasSurcharge =
               (r.bookPrice && r.bookPrice > 0) ||
               (r.lunchFee && r.lunchFee > 0) ||
               (r.otherFeePrice && r.otherFeePrice > 0);
-            // Nếu học viên đã xóa ở hồ sơ (DELETED), chỉ giữ hóa đơn lịch sử nếu thực sự có buổi học hoặc phụ phí trong tháng
-            if (st && (st.status !== "DELETED" || hasBillableData)) {
-              makeupStudentIds.add(r.studentId);
+            // Học viên ngoài lớp (học bù, học thử, hoặc đã xóa) chỉ tạo hóa đơn nếu có buổi học tính phí hoặc phụ phí phát sinh
+            if (st && (hasPaidSession || hasSurcharge)) {
+              extraStudentIds.add(r.studentId);
             }
           }
         });
       });
-      const makeupStudents = this.students.filter((s) => makeupStudentIds.has(s.id));
-      const classStudents = [...regularStudents, ...makeupStudents];
+      const extraStudents = this.students.filter((s) => extraStudentIds.has(s.id));
+      const classStudents = [...regularStudents, ...extraStudents];
 
       for (const student of classStudents) {
-        // Đếm số buổi có mặt & thu thập các khoản phụ phí phát sinh trong tháng
+        // Đếm số buổi có mặt tính phí (loại trừ buổi học thử) & thu thập các khoản phụ phí phát sinh trong tháng
         let presentCount = 0;
         const surcharges: InvoiceSurchargeItem[] = [];
 
         for (const sess of classSessions) {
           const record = sess.records.find((r) => r.studentId === student.id);
           if (record) {
-            if (record.status === "PRESENT") {
+            if (isPaidPresentRecord(record)) {
               presentCount += 1;
             }
             // 1. Phụ phí phát sách (hỗ trợ 1 hoặc nhiều cuốn sách trong 1 buổi)

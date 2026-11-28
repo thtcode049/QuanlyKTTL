@@ -106,6 +106,7 @@ export async function GET(request: Request) {
         sessionId: r.sessionId,
         studentId: r.studentId,
         status: r.status as "PRESENT" | "ABSENT",
+        isTrial: (r.coachNote || "").toLowerCase().includes("[học thử]"),
         coachNote: r.coachNote || "",
         bookTitle: r.bookTitle || undefined,
         bookPrice: r.bookPrice || undefined,

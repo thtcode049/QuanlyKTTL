@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { dataStore } from "@/lib/data-store";
+import { dataStore, isPaidPresentRecord } from "@/lib/data-store";
 import { generateVietQrUrl, formatTuitionTransferContent } from "@/lib/vietqr";
 import prisma from "@/lib/prisma";
 
@@ -82,7 +82,7 @@ export async function GET(req: NextRequest) {
               const presentDates: string[] = [];
               classSessions.forEach((sess) => {
                 const rec = sess.records.find((r) => r.studentId === student.id);
-                if (rec && rec.status === "PRESENT") {
+                if (isPaidPresentRecord(rec)) {
                   const d = new Date(sess.date);
                   presentDates.push(`${d.getDate()}/${d.getMonth() + 1}`);
                 }
@@ -181,7 +181,7 @@ export async function GET(req: NextRequest) {
               const presentDates: string[] = [];
               sessions.forEach((sess) => {
                 const rec = sess.records.find((r) => r.studentId === student?.id);
-                if (rec && rec.status === "PRESENT") {
+                if (isPaidPresentRecord(rec)) {
                   const d = new Date(sess.date);
                   presentDates.push(`${d.getDate()}/${d.getMonth() + 1}`);
                 }
@@ -371,7 +371,7 @@ export async function GET(req: NextRequest) {
       const presentDates: string[] = [];
       classSessions.forEach((sess) => {
         const rec = sess.records.find((r) => r.studentId === student.id);
-        if (rec && rec.status === "PRESENT") {
+        if (isPaidPresentRecord(rec)) {
           const d = new Date(sess.date);
           presentDates.push(`${d.getDate()}/${d.getMonth() + 1}`);
         }
@@ -470,7 +470,7 @@ export async function GET(req: NextRequest) {
       const presentDates: string[] = [];
       sessions.forEach((sess) => {
         const rec = sess.records.find((r) => r.studentId === student?.id);
-        if (rec && rec.status === "PRESENT") {
+        if (isPaidPresentRecord(rec)) {
           const d = new Date(sess.date);
           presentDates.push(`${d.getDate()}/${d.getMonth() + 1}`);
         }

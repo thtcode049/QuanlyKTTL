@@ -39,6 +39,7 @@ import {
   resolveCanonicalCoachId,
   getCoachClasses,
   getClassBranchName,
+  isPaidPresentRecord,
 } from "@/lib/data-store";
 import { formatCurrencyVND, generateVietQrUrl, formatTuitionTransferContent } from "@/lib/vietqr";
 import { exportInvoicesToExcel, InvoiceExportRow } from "@/lib/excel";
@@ -496,7 +497,7 @@ function InvoicesContent() {
 
     sessions.forEach((sess) => {
       const rec = sess.records.find((r) => r.studentId === studentId);
-      if (rec && rec.status === "PRESENT") {
+      if (isPaidPresentRecord(rec)) {
         const d = new Date(sess.date);
         dates.push(`${d.getDate()}/${d.getMonth() + 1}`);
       }

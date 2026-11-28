@@ -235,6 +235,13 @@ export default function StudentsDirectoryPage() {
       render: (_, std) => {
         const studentClasses = classes.filter((c) => std.classIds.includes(c.id));
         if (studentClasses.length === 0) {
+          if (std.status === "TRIAL") {
+            return (
+              <Tag bordered={false} color="blue" className="m-0 text-[11px] font-semibold">
+                🎁 Học thử
+              </Tag>
+            );
+          }
           return <span className="text-xs text-slate-400">Chưa xếp lớp</span>;
         }
         return (
@@ -491,9 +498,15 @@ export default function StudentsDirectoryPage() {
                         <div className="flex items-center justify-between text-[11px]">
                           <span className="text-slate-400">Lớp:</span>
                           <div className="text-right max-w-[150px] truncate">
-                            <span className="font-medium text-slate-700">
-                              {studentClass?.name || "Chưa xếp lớp"}
-                            </span>
+                            {studentClass ? (
+                              <span className="font-medium text-slate-700">{studentClass.name}</span>
+                            ) : std.status === "TRIAL" ? (
+                              <span className="inline-flex items-center gap-1 rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-bold text-sky-700 border border-sky-200">
+                                🎁 Học thử
+                              </span>
+                            ) : (
+                              <span className="font-medium text-slate-400">Chưa xếp lớp</span>
+                            )}
                           </div>
                         </div>
                       </div>

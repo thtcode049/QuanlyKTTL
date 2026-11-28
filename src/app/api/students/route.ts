@@ -62,6 +62,7 @@ export async function POST(request: Request) {
       address,
       school,
       customFeePerSession,
+      status,
     } = body;
 
     const trimmedName = String(fullName || "").trim();
@@ -95,7 +96,7 @@ export async function POST(request: Request) {
         customFeePerSession: customFeePerSession !== undefined && customFeePerSession !== null && customFeePerSession !== ""
           ? parseFloat(String(customFeePerSession))
           : null,
-        status: "ACTIVE",
+        status: status || "ACTIVE",
       },
     });
 
