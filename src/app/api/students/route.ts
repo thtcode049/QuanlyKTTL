@@ -215,13 +215,22 @@ export async function PUT(request: Request) {
       });
     }
 
-    // Cập nhật lại danh sách lớp nếu có truyền classIds
+    // Cập nhật lại danh sách lớp nếu có truyền classIds (bảo toàn joinedAt của các lớp cũ)
     let linkedClassIds = undefined;
     if (Array.isArray(classIds)) {
-      await prisma.classStudent.deleteMany({ where: { studentId: realId } });
+      const existingLinks = await prisma.classStudent.findMany({
+        where: { studentId: realId },
+        select: { classId: true },
+      });
+      const existingSet = new Set(existingLinks.map((l) => l.classId));
+      const requestedIds = Array.from(new Set(classIds.filter(Boolean).map(String)));
+
       linkedClassIds = [];
-      for (const cid of classIds) {
-        if (!cid) continue;
+      for (const cid of requestedIds) {
+        if (existingSet.has(cid)) {
+          linkedClassIds.push(cid);
+          continue;
+        }
         const classExists = await prisma.classroom.findUnique({ where: { id: cid } });
         if (classExists) {
           await prisma.classStudent.create({
@@ -232,6 +241,18 @@ export async function PUT(request: Request) {
           });
           linkedClassIds.push(cid);
         }
+      }
+
+      const toRemove = existingLinks
+        .map((l) => l.classId)
+        .filter((cid) => !linkedClassIds!.includes(cid));
+      if (toRemove.length > 0) {
+        await prisma.classStudent.deleteMany({
+          where: {
+            studentId: realId,
+            classId: { in: toRemove },
+          },
+        });
       }
     }
 

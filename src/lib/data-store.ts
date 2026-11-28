@@ -1356,6 +1356,13 @@ class InMemoryDataStore {
         const tuitionAmount = presentCount * feePerSession;
         // Tổng các khoản phụ phí (sách + ăn trưa + tùy chọn khác)
         const surchargeAmount = surcharges.reduce((sum, s) => sum + s.amount, 0);
+
+        // Bỏ qua học viên không có buổi học tính phí VÀ không có phụ phí trong tháng
+        // (tránh hiện học viên mới thêm ở tháng sau hoặc dòng 0 buổi / 0đ ở trạng thái Chờ đóng khi xem tháng cũ)
+        if (presentCount === 0 && surchargeAmount === 0) {
+          continue;
+        }
+
         // Tổng số tiền phụ huynh cần thanh toán: Học phí + Phụ phí
         const totalAmount = tuitionAmount + surchargeAmount;
 
@@ -1375,8 +1382,8 @@ class InMemoryDataStore {
           (existing?.id ? this.cachedInvoiceStatuses[existing.id] : undefined) ||
           this.cachedInvoiceStatuses[studentMonthKey];
 
-        // Mặc định ban đầu luôn là "PENDING" (chưa đóng) theo đúng yêu cầu
-        const status: "PENDING" | "PAID" = savedStatus || "PENDING";
+        // Mặc định ban đầu là "PENDING" (nếu học bổng 100% tổng 0đ thì mặc định "PAID")
+        const status: "PENDING" | "PAID" = savedStatus || (totalAmount === 0 ? "PAID" : "PENDING");
         const savedSentAt =
           existing?.zaloSentAt ||
           this.cachedZaloSentAt[compositeKey] ||

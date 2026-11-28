@@ -1324,8 +1324,8 @@ function InvoicesContent() {
             </h3>
             <p className="text-xs text-slate-500">
               {isAllClasses
-                ? `Toàn bộ ${classes.length} lớp học của Huấn luyện viên`
-                : `${selectedClass?.name} (${getClassBranchName(selectedClass) || "Cơ sở"})`}
+                ? `Toàn bộ ${classes.length} lớp học của Huấn luyện viên • Chỉ hiển thị học viên có phát sinh buổi học hoặc phụ phí trong tháng`
+                : `${selectedClass?.name} (${getClassBranchName(selectedClass) || "Cơ sở"}) • Chỉ hiển thị học viên có phát sinh buổi học hoặc phụ phí trong tháng`}
             </p>
           </div>
 
@@ -2507,42 +2507,44 @@ function InvoicesContent() {
                   })),
                 };
               })
-            : invoices.map((inv) => {
-                const student = dataStore.students.find((s) => s.id === inv.studentId);
-                const cardData = student
-                  ? buildInvoiceCardData(inv, student, preferConsolidatedCards)
-                  : null;
+            : invoices
+                .filter((inv) => inv.presentCount > 0 || inv.totalAmount > 0)
+                .map((inv) => {
+                  const student = dataStore.students.find((s) => s.id === inv.studentId);
+                  const cardData = student
+                    ? buildInvoiceCardData(inv, student, preferConsolidatedCards)
+                    : null;
 
-                return {
-                  invoiceId: inv.id,
-                  studentId: student?.id || "",
-                  studentCode: student?.code || "HS",
-                  studentName: student?.fullName || "Học viên",
-                  parentName: student?.parentName || "",
-                  parentPhone: student?.parentPhone || "",
-                  cleanParentPhone: (student?.parentPhone || "").replace(/[^0-9]/g, ""),
-                  className: cardData?.className || selectedClass?.name || "",
-                  branchName: cardData?.branchName || getClassBranchName(selectedClass) || "",
-                  month: selectedMonth,
-                  year: selectedYear,
-                  presentCount: cardData?.presentCount ?? inv.presentCount,
-                  presentDates: cardData?.presentDates || getPresentDatesForStudent(student?.id || ""),
-                  feePerSession: cardData?.feePerSession ?? inv.feePerSession,
-                  tuitionAmount: cardData?.tuitionAmount ?? (inv.tuitionAmount ?? inv.presentCount * inv.feePerSession),
-                  surchargeAmount: cardData?.surchargeAmount ?? (inv.surchargeAmount || 0),
-                  surcharges: cardData?.surcharges ?? (inv.surcharges || []),
-                  totalAmount: cardData?.totalAmount ?? inv.totalAmount,
-                  status: inv.status,
-                  zaloSentAt: inv.zaloSentAt,
-                  transferContent: cardData?.transferContent || formatTuitionTransferContent(student?.fullName, selectedMonth),
-                  vietQrUrl: cardData?.vietQrUrl || "",
-                  bankName: cardData?.bankName || dataStore.bankConfig.bankName,
-                  bankAccount: cardData?.bankAccount || dataStore.bankConfig.bankAccount,
-                  accountHolder: cardData?.accountHolder || dataStore.bankConfig.accountHolder,
-                  customTitle: cardData?.customTitle,
-                  classList: cardData?.classList,
-                };
-              })
+                  return {
+                    invoiceId: inv.id,
+                    studentId: student?.id || "",
+                    studentCode: student?.code || "HS",
+                    studentName: student?.fullName || "Học viên",
+                    parentName: student?.parentName || "",
+                    parentPhone: student?.parentPhone || "",
+                    cleanParentPhone: (student?.parentPhone || "").replace(/[^0-9]/g, ""),
+                    className: cardData?.className || selectedClass?.name || "",
+                    branchName: cardData?.branchName || getClassBranchName(selectedClass) || "",
+                    month: selectedMonth,
+                    year: selectedYear,
+                    presentCount: cardData?.presentCount ?? inv.presentCount,
+                    presentDates: cardData?.presentDates || getPresentDatesForStudent(student?.id || ""),
+                    feePerSession: cardData?.feePerSession ?? inv.feePerSession,
+                    tuitionAmount: cardData?.tuitionAmount ?? (inv.tuitionAmount ?? inv.presentCount * inv.feePerSession),
+                    surchargeAmount: cardData?.surchargeAmount ?? (inv.surchargeAmount || 0),
+                    surcharges: cardData?.surcharges ?? (inv.surcharges || []),
+                    totalAmount: cardData?.totalAmount ?? inv.totalAmount,
+                    status: inv.status,
+                    zaloSentAt: inv.zaloSentAt,
+                    transferContent: cardData?.transferContent || formatTuitionTransferContent(student?.fullName, selectedMonth),
+                    vietQrUrl: cardData?.vietQrUrl || "",
+                    bankName: cardData?.bankName || dataStore.bankConfig.bankName,
+                    bankAccount: cardData?.bankAccount || dataStore.bankConfig.bankAccount,
+                    accountHolder: cardData?.accountHolder || dataStore.bankConfig.accountHolder,
+                    customTitle: cardData?.customTitle,
+                    classList: cardData?.classList,
+                  };
+                })
         }
       />
 
@@ -2569,6 +2571,7 @@ function InvoicesContent() {
           isAllClasses
             ? aggregatedInvoices.map((agg) => buildAggregatedInvoiceCardData(agg))
             : (invoices
+                .filter((inv) => inv.presentCount > 0 || inv.totalAmount > 0)
                 .map((inv) => {
                   const st = dataStore.students.find((s) => s.id === inv.studentId);
                   return st ? buildInvoiceCardData(inv, st, preferConsolidatedCards) : null;
