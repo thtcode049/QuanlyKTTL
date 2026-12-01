@@ -40,6 +40,8 @@ import {
   getCoachClasses,
   getClassBranchName,
   isPaidPresentRecord,
+  getCurrentMonthYear,
+  getSelectableYears,
 } from "@/lib/data-store";
 import { formatCurrencyVND, generateVietQrUrl, formatTuitionTransferContent } from "@/lib/vietqr";
 import { exportInvoicesToExcel, InvoiceExportRow } from "@/lib/excel";
@@ -87,8 +89,8 @@ function InvoicesContent() {
   const [currentCoachId, setCurrentCoachId] = useState<string>("");
   const [classes, setClasses] = useState<ClassroomData[]>([]);
   const [selectedClassId, setSelectedClassId] = useState<string>("");
-  const [selectedMonth, setSelectedMonth] = useState<number>(10);
-  const [selectedYear, setSelectedYear] = useState<number>(2026);
+  const [selectedMonth, setSelectedMonth] = useState<number>(() => getCurrentMonthYear().month);
+  const [selectedYear, setSelectedYear] = useState<number>(() => getCurrentMonthYear().year);
   const [invoices, setInvoices] = useState<MonthlyInvoiceData[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
 
@@ -1219,8 +1221,11 @@ function InvoicesContent() {
             onChange={(e) => setSelectedYear(Number(e.target.value))}
             className="mt-1 w-full rounded border border-slate-200 bg-white p-2 text-xs font-medium text-slate-900 focus:border-brand-primary focus:outline-none cursor-pointer"
           >
-            <option value={2026}>Năm 2026</option>
-            <option value={2025}>Năm 2025</option>
+            {getSelectableYears(selectedYear).map((y) => (
+              <option key={y} value={y}>
+                Năm {y}
+              </option>
+            ))}
           </select>
         </div>
       </div>

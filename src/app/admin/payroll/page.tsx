@@ -17,7 +17,12 @@ import {
   Check,
   Sparkles,
 } from "lucide-react";
-import { dataStore, resolveCanonicalCoachId } from "@/lib/data-store";
+import {
+  dataStore,
+  resolveCanonicalCoachId,
+  getCurrentMonthYear,
+  getSelectableYears,
+} from "@/lib/data-store";
 import { formatCurrencyVND } from "@/lib/vietqr";
 import { exportPayrollToExcel, PayrollExportRow } from "@/lib/excel";
 import ZaloCoachModal from "@/components/zalo-coach-modal";
@@ -26,8 +31,8 @@ import confetti from "canvas-confetti";
 export default function AdminPayrollPage() {
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [selectedBranchId, setSelectedBranchId] = useState<string>("all");
-  const [month, setMonth] = useState(10);
-  const [year, setYear] = useState(2026);
+  const [month, setMonth] = useState<number>(() => getCurrentMonthYear().month);
+  const [year, setYear] = useState<number>(() => getCurrentMonthYear().year);
   const [zaloModalOpen, setZaloModalOpen] = useState(false);
 
   // Modal Sửa Tỷ Lệ % Lương & Sách của HLV
@@ -37,18 +42,25 @@ export default function AdminPayrollPage() {
   const [refreshTrigger, setRefreshTrigger] = useState(0);
 
   useEffect(() => {
-    const stored = localStorage.getItem("kttll_user");
-    if (stored) {
-      try {
-        const u = JSON.parse(stored);
-        const canonicalId = resolveCanonicalCoachId(u.id || u.email);
-        const dbUser = dataStore.users.find(
-          (x) => x.id === u.id || x.id === canonicalId || (u.email && x.email.toLowerCase() === u.email.toLowerCase())
-        );
-        const merged = dbUser ? { ...u, ...dbUser } : u;
-        setCurrentUser(merged);
-      } catch (e) {}
-    }
+    const loadUser = () => {
+      const stored = localStorage.getItem("kttll_user");
+      if (stored) {
+        try {
+          const u = JSON.parse(stored);
+          const canonicalId = resolveCanonicalCoachId(u.id || u.email);
+          const dbUser = dataStore.users.find(
+            (x) => x.id === u.id || x.id === canonicalId || (u.email && x.email.toLowerCase() === u.email.toLowerCase())
+          );
+          const merged = dbUser ? { ...u, ...dbUser } : u;
+          setCurrentUser(merged);
+        } catch (e) {}
+      }
+    };
+    loadUser();
+    dataStore.syncWithDatabase().then(() => {
+      loadUser();
+      setRefreshTrigger((prev) => prev + 1);
+    });
   }, []);
 
   const isBranchManager = currentUser?.systemRole === "CHUCOSO";
@@ -199,8 +211,11 @@ export default function AdminPayrollPage() {
             onChange={(e) => setYear(Number(e.target.value))}
             className="rounded border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 focus:border-brand-primary focus:outline-none cursor-pointer"
           >
-            <option value={2026}>Năm 2026</option>
-            <option value={2025}>Năm 2025</option>
+            {getSelectableYears(year).map((y) => (
+              <option key={y} value={y}>
+                Năm {y}
+              </option>
+            ))}
           </select>
         </div>
 

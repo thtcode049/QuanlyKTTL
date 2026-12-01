@@ -13,12 +13,22 @@ import {
   ShoppingBag,
   ArrowRight,
 } from "lucide-react";
-import { dataStore, resolveCanonicalCoachId, getCoachClasses, getClassBranchName, isPrivateClass, parseRecordBooks } from "@/lib/data-store";
+import {
+  dataStore,
+  resolveCanonicalCoachId,
+  getCoachClasses,
+  getClassBranchName,
+  isPrivateClass,
+  parseRecordBooks,
+  getCurrentMonthYear,
+  getSelectableYears,
+  matchesMonthYear,
+} from "@/lib/data-store";
 import { formatCurrencyVND } from "@/lib/vietqr";
 
 export default function CoachPayrollPage() {
-  const [month, setMonth] = useState(10);
-  const [year, setYear] = useState(2026);
+  const [month, setMonth] = useState<number>(() => getCurrentMonthYear().month);
+  const [year, setYear] = useState<number>(() => getCurrentMonthYear().year);
   const [currentCoachId, setCurrentCoachId] = useState<string>("");
   const [currentCoachEmail, setCurrentCoachEmail] = useState<string>("");
   const [, setDataVersion] = useState(0);
@@ -66,24 +76,21 @@ export default function CoachPayrollPage() {
   // Chi tiết từng lớp HLV phụ trách
   const coachTuitionPct = coachPayroll?.tuitionRatePercent ?? 50;
   const coachBookPct = coachPayroll?.bookRatePercent ?? 30;
+  const monthInvoices = dataStore.calculateInvoicesForMonth(month, year);
 
   const classBreakdowns = coachClasses.map((cls) => {
     const isPriv = isPrivateClass(cls);
     const branchName = getClassBranchName(cls);
-    const clsInvoices = dataStore.invoices.filter(
-      (inv) => inv.classId === cls.id && inv.month === month && inv.year === year
-    );
+    const clsInvoices = monthInvoices.filter((inv) => inv.classId === cls.id);
     const clsTuition = clsInvoices.reduce((sum, inv) => sum + inv.totalAmount, 0);
     // Nếu là lớp riêng: HLV nhận đủ 100% học phí, không bị chia %. Nếu lớp cơ sở CLB: theo tỷ lệ của HLV (mặc định 50%)
     const tuitionPct = isPriv ? 100 : coachTuitionPct;
     const clsCommission = isPriv ? clsTuition : Math.round(clsTuition * (tuitionPct / 100));
 
     // Sách phát trong lớp
-    const clsSessions = dataStore.sessions.filter((s) => {
-      if (s.classId !== cls.id) return false;
-      const d = new Date(s.date);
-      return d.getMonth() + 1 === month && d.getFullYear() === year;
-    });
+    const clsSessions = dataStore.sessions.filter(
+      (s) => s.classId === cls.id && matchesMonthYear(s.date, month, year)
+    );
 
     let clsBooks = 0;
     let clsBookRevenue = 0;
@@ -117,11 +124,7 @@ export default function CoachPayrollPage() {
 
   // Nhật ký các ca dạy trong tháng
   const coachSessions = dataStore.sessions
-    .filter((sess) => {
-      if (!coachClassIds.includes(sess.classId)) return false;
-      const d = new Date(sess.date);
-      return d.getMonth() + 1 === month && d.getFullYear() === year;
-    })
+    .filter((sess) => coachClassIds.includes(sess.classId) && matchesMonthYear(sess.date, month, year))
     .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
   return (
@@ -155,8 +158,11 @@ export default function CoachPayrollPage() {
             onChange={(e) => setYear(Number(e.target.value))}
             className="rounded border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-brand-primary focus:outline-none cursor-pointer"
           >
-            <option value={2026}>Năm 2026</option>
-            <option value={2025}>Năm 2025</option>
+            {getSelectableYears(year).map((y) => (
+              <option key={y} value={y}>
+                Năm {y}
+              </option>
+            ))}
           </select>
         </div>
       </div>
@@ -361,7 +367,7 @@ export default function CoachPayrollPage() {
                 }))
             );
             const sessBookPrice = booksInSess.reduce((sum, r) => sum + r.bookPrice, 0);
-            const sessBookCommission = Math.round(sessBookPrice * 0.3);
+            const sessBookCommission = Math.round(sessBookPrice * (coachBookPct / 100));
 
             return (
               <div key={sess.id} className="p-3.5 space-y-2 text-xs">
@@ -420,7 +426,7 @@ export default function CoachPayrollPage() {
                 <th className="px-4 py-2.5 text-center">Có Mặt</th>
                 <th className="px-4 py-2.5">Sách Phát Trong Buổi</th>
                 <th className="px-4 py-2.5 text-right">Tiền Sách</th>
-                <th className="px-4 py-2.5 text-right text-amber-700">30% Sách</th>
+                <th className="px-4 py-2.5 text-right text-amber-700">{coachBookPct}% Sách</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -439,7 +445,7 @@ export default function CoachPayrollPage() {
                     }))
                 );
                 const sessBookPrice = booksInSess.reduce((sum, r) => sum + r.bookPrice, 0);
-                const sessBookCommission = Math.round(sessBookPrice * 0.3);
+                const sessBookCommission = Math.round(sessBookPrice * (coachBookPct / 100));
 
                 return (
                   <tr key={sess.id} className="hover:bg-slate-50/60 transition-colors">

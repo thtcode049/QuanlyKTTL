@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { dataStore, isPaidPresentRecord } from "@/lib/data-store";
+import { dataStore, isPaidPresentRecord, getCurrentMonthYear } from "@/lib/data-store";
 import { generateVietQrUrl, formatTuitionTransferContent } from "@/lib/vietqr";
 import prisma from "@/lib/prisma";
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const classId = searchParams.get("classId");
-  const month = parseInt(searchParams.get("month") || "10", 10);
-  const year = parseInt(searchParams.get("year") || "2026", 10);
+  const { month: currentMonth, year: currentYear } = getCurrentMonthYear();
+  const month = parseInt(searchParams.get("month") || String(currentMonth), 10);
+  const year = parseInt(searchParams.get("year") || String(currentYear), 10);
 
   // Tính toán lại học phí
   dataStore.recalculateAllInvoices(month, year);

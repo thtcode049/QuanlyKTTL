@@ -6,6 +6,50 @@
 
 import { resolveBank } from "./vietqr";
 
+/**
+ * Lấy tháng (1-12) và năm hiện tại theo giờ địa phương.
+ */
+export function getCurrentMonthYear(): { month: number; year: number } {
+  const now = new Date();
+  return {
+    month: now.getMonth() + 1,
+    year: now.getFullYear(),
+  };
+}
+
+/**
+ * Danh sách các năm hiển thị trong bộ lọc thống kê (luôn bao gồm năm hiện tại, năm đang chọn và ít nhất từ 2025).
+ */
+export function getSelectableYears(selectedYear?: number): number[] {
+  const currentYear = new Date().getFullYear();
+  const minYear = Math.min(2025, currentYear - 1, selectedYear ?? currentYear);
+  const maxYear = Math.max(currentYear + 1, selectedYear ?? currentYear);
+  const years: number[] = [];
+  for (let y = maxYear; y >= minYear; y--) {
+    years.push(y);
+  }
+  return years;
+}
+
+/**
+ * Kiểm tra chuỗi ngày (YYYY-MM-DD hoặc ISO) có thuộc tháng/năm chỉ định hay không, tránh lệch múi giờ.
+ */
+export function matchesMonthYear(
+  dateStr: string | undefined | null,
+  month: number,
+  year: number
+): boolean {
+  if (!dateStr) return false;
+  const trimmed = String(dateStr).trim();
+  const ymdMatch = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (ymdMatch) {
+    return Number(ymdMatch[1]) === year && Number(ymdMatch[2]) === month;
+  }
+  const d = new Date(trimmed);
+  if (isNaN(d.getTime())) return false;
+  return d.getMonth() + 1 === month && d.getFullYear() === year;
+}
+
 // Danh mục các đầu sách tiêu chuẩn của CLB KTTL và đơn giá mặc định
 export const STANDARD_BOOKS = [
   { title: "Từng bước Từng bước tập 1", price: 60000 },
@@ -497,11 +541,16 @@ class InMemoryDataStore {
   public invoices: MonthlyInvoiceData[] = [];
   public cachedInvoiceStatuses: Record<string, "PENDING" | "PAID"> = {};
   public cachedZaloSentAt: Record<string, string> = {};
+  private lastCalculatedMonth: number = getCurrentMonthYear().month;
+  private lastCalculatedYear: number = getCurrentMonthYear().year;
 
   constructor() {
+    const { month, year } = getCurrentMonthYear();
+    this.lastCalculatedMonth = month;
+    this.lastCalculatedYear = year;
     this.normalizeCoachData();
     this.loadCachedInvoiceStatuses();
-    this.recalculateAllInvoices(10, 2026);
+    this.recalculateAllInvoices(this.lastCalculatedMonth, this.lastCalculatedYear);
     this.loadFromLocalStorage();
     // Đảm bảo không tồn tại dữ liệu demo / test nào
     this.bookDistributions = this.bookDistributions.filter((d) => !d.id.startsWith("dist-demo"));
@@ -657,7 +706,7 @@ class InMemoryDataStore {
         this.zaloConfig = { ...this.zaloConfig, ...data.zaloConfig };
       }
       this.loadCachedInvoiceStatuses();
-      this.recalculateAllInvoices(10, 2026);
+      this.recalculateAllInvoices(this.lastCalculatedMonth, this.lastCalculatedYear);
 
       // Phục hồi trạng thái đã gửi Zalo
       if (data.zaloSentMap && typeof data.zaloSentMap === "object") {
@@ -838,7 +887,7 @@ class InMemoryDataStore {
     initialEvaluations.forEach((iev) => {
       if (!this.evaluations.some((e) => e.id === iev.id)) this.evaluations.push(iev);
     });
-    this.recalculateAllInvoices(10, 2026);
+    this.recalculateAllInvoices(this.lastCalculatedMonth, this.lastCalculatedYear);
     this.saveToLocalStorage();
   }
 
@@ -907,7 +956,7 @@ class InMemoryDataStore {
             }
           });
         }
-        this.recalculateAllInvoices(10, 2026);
+        this.recalculateAllInvoices(this.lastCalculatedMonth, this.lastCalculatedYear);
         this.saveToLocalStorage();
         return true;
       }
@@ -975,7 +1024,7 @@ class InMemoryDataStore {
     if (cls) {
       Object.assign(cls, data);
       if (data.feePerSession !== undefined) {
-        this.recalculateAllInvoices(10, 2026);
+        this.recalculateAllInvoices(this.lastCalculatedMonth, this.lastCalculatedYear);
       }
       this.saveToLocalStorage();
 
@@ -1022,7 +1071,7 @@ class InMemoryDataStore {
     this.students.forEach((s) => {
       s.classIds = s.classIds.filter((cid) => cid !== classId);
     });
-    this.recalculateAllInvoices(10, 2026);
+    this.recalculateAllInvoices(this.lastCalculatedMonth, this.lastCalculatedYear);
     this.saveToLocalStorage();
 
     // Đồng bộ xóa trên Supabase Database
@@ -1087,7 +1136,7 @@ class InMemoryDataStore {
     } else {
       this.students.push(student);
     }
-    this.recalculateAllInvoices(10, 2026);
+    this.recalculateAllInvoices(this.lastCalculatedMonth, this.lastCalculatedYear);
     this.saveToLocalStorage();
 
     // Đồng bộ lên Supabase Database
@@ -1125,7 +1174,7 @@ class InMemoryDataStore {
             });
           });
 
-          this.recalculateAllInvoices(10, 2026);
+          this.recalculateAllInvoices(this.lastCalculatedMonth, this.lastCalculatedYear);
           this.saveToLocalStorage();
         } else {
           console.error("Lỗi API lưu học sinh:", json.error);
@@ -1151,7 +1200,7 @@ class InMemoryDataStore {
         this.students.push(student);
       }
     }
-    this.recalculateAllInvoices(10, 2026);
+    this.recalculateAllInvoices(this.lastCalculatedMonth, this.lastCalculatedYear);
     this.saveToLocalStorage();
 
     // Đồng bộ lên Supabase Database
@@ -1197,7 +1246,7 @@ class InMemoryDataStore {
       }
       Object.assign(student, data);
       if (data.customFeePerSession !== undefined) {
-        this.recalculateAllInvoices(10, 2026);
+        this.recalculateAllInvoices(this.lastCalculatedMonth, this.lastCalculatedYear);
       }
       this.saveToLocalStorage();
 
@@ -1242,7 +1291,7 @@ class InMemoryDataStore {
         s.classIds = [];
       }
     }
-    this.recalculateAllInvoices(10, 2026);
+    this.recalculateAllInvoices(this.lastCalculatedMonth, this.lastCalculatedYear);
     this.saveToLocalStorage();
 
     // Đồng bộ xóa trên Supabase Database
@@ -1262,17 +1311,15 @@ class InMemoryDataStore {
     return true;
   }
 
-  // Tự động tính toán hóa đơn học phí cho tất cả học viên
-  public recalculateAllInvoices(month: number, year: number) {
+  // Tính toán danh sách hóa đơn học phí cho một tháng/năm bất kỳ (không ghi đè this.invoices)
+  public calculateInvoicesForMonth(month: number, year: number): MonthlyInvoiceData[] {
     const newInvoices: MonthlyInvoiceData[] = [];
 
     for (const cls of this.classes) {
       // Lấy tất cả các buổi học của lớp trong tháng/năm đó
-      const classSessions = this.sessions.filter((sess) => {
-        if (sess.classId !== cls.id) return false;
-        const d = new Date(sess.date);
-        return d.getMonth() + 1 === month && d.getFullYear() === year;
-      });
+      const classSessions = this.sessions.filter(
+        (sess) => sess.classId === cls.id && matchesMonthYear(sess.date, month, year)
+      );
 
       // Lấy học sinh chính thức đang hoạt động của lớp (bỏ qua học viên đã xóa ở hồ sơ)
       const regularStudents = this.students.filter(
@@ -1411,7 +1458,16 @@ class InMemoryDataStore {
       }
     }
 
+    return newInvoices;
+  }
+
+  // Tự động tính toán và cập nhật danh sách hóa đơn học phí đang hiển thị theo tháng/năm
+  public recalculateAllInvoices(month: number, year: number): MonthlyInvoiceData[] {
+    this.lastCalculatedMonth = month;
+    this.lastCalculatedYear = year;
+    const newInvoices = this.calculateInvoicesForMonth(month, year);
     this.invoices = newInvoices;
+    return newInvoices;
   }
 
   // Cập nhật trạng thái đóng học phí (đã đóng / chưa đóng) và lưu bền vững vào localStorage
@@ -1485,6 +1541,7 @@ class InMemoryDataStore {
     onlySharedWithAdmin: boolean = false,
     targetBranchIds?: string[]
   ) {
+    const monthInvoices = this.calculateInvoicesForMonth(month, year);
     return this.users
       .filter((u) => u.role === "COACH")
       .map((coach) => {
@@ -1504,16 +1561,12 @@ class InMemoryDataStore {
         const classIds = coachClasses.map((c) => c.id);
 
         // Các ca dạy thực tế đã hoàn thành trong tháng
-        const sessionsInMonth = this.sessions.filter((sess) => {
-          if (!classIds.includes(sess.classId)) return false;
-          const d = new Date(sess.date);
-          return d.getMonth() + 1 === month && d.getFullYear() === year;
-        });
+        const sessionsInMonth = this.sessions.filter(
+          (sess) => classIds.includes(sess.classId) && matchesMonthYear(sess.date, month, year)
+        );
 
         // Tổng học phí từ các lớp mà HLV phụ trách trong tháng
-        const coachInvoices = this.invoices.filter(
-          (inv) => classIds.includes(inv.classId) && inv.month === month && inv.year === year
-        );
+        const coachInvoices = monthInvoices.filter((inv) => classIds.includes(inv.classId));
         const totalTuition = coachInvoices.reduce((sum, inv) => sum + inv.totalAmount, 0);
 
         // Mức % học phí & % tiền sách tùy chỉnh theo từng HLV (mặc định 50% & 30%)
@@ -1565,8 +1618,7 @@ class InMemoryDataStore {
           }
           const dateStr = b.takenDate || b.createdAt;
           if (!dateStr) return true;
-          const d = new Date(dateStr);
-          return d.getMonth() + 1 === month && d.getFullYear() === year;
+          return matchesMonthYear(dateStr, month, year);
         });
 
         coachOutsideBooks.forEach((b) => {
@@ -1656,8 +1708,7 @@ class InMemoryDataStore {
       outside = outside.filter((b) => {
         const dateStr = b.takenDate || b.createdAt;
         if (!dateStr) return true;
-        const d = new Date(dateStr);
-        return d.getMonth() + 1 === month && d.getFullYear() === year;
+        return matchesMonthYear(dateStr, month, year);
       });
     }
 
@@ -1669,8 +1720,7 @@ class InMemoryDataStore {
     this.sessions.forEach((sess) => {
       if (!coachClassIds.has(sess.classId)) return;
       if (month && year) {
-        const d = new Date(sess.date);
-        if (d.getMonth() + 1 !== month || d.getFullYear() !== year) return;
+        if (!matchesMonthYear(sess.date, month, year)) return;
       }
       const cls = this.classes.find((c) => c.id === sess.classId);
       const coach = this.users.find((u) => u.id === cls?.coachId);
@@ -2014,7 +2064,7 @@ class InMemoryDataStore {
       } else {
         student.customFeePerSession = customFeePerSession;
       }
-      this.recalculateAllInvoices(10, 2026);
+      this.recalculateAllInvoices(this.lastCalculatedMonth, this.lastCalculatedYear);
       this.saveToLocalStorage();
 
       // Đồng bộ lên Supabase Database

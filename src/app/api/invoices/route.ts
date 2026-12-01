@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
-import { dataStore } from "@/lib/data-store";
+import { dataStore, getCurrentMonthYear } from "@/lib/data-store";
 import prisma from "@/lib/prisma";
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const classId = searchParams.get("classId");
-  const month = Number(searchParams.get("month")) || 10;
-  const year = Number(searchParams.get("year")) || 2026;
+  const { month: currentMonth, year: currentYear } = getCurrentMonthYear();
+  const month = Number(searchParams.get("month")) || currentMonth;
+  const year = Number(searchParams.get("year")) || currentYear;
 
   dataStore.recalculateAllInvoices(month, year);
 
@@ -44,8 +45,9 @@ export async function PATCH(request: Request) {
     try {
       const cId = classId || inv?.classId;
       const sId = studentId || inv?.studentId;
-      const m = Number(month || inv?.month || 10);
-      const y = Number(year || inv?.year || 2026);
+      const { month: curM, year: curY } = getCurrentMonthYear();
+      const m = Number(month || inv?.month || curM);
+      const y = Number(year || inv?.year || curY);
 
       if (cId && sId) {
         const [clsExists, stdExists] = await Promise.all([

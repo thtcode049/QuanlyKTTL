@@ -28,6 +28,8 @@ import {
   ClassroomData,
   UserData,
   resolveCanonicalCoachId,
+  getCurrentMonthYear,
+  matchesMonthYear,
 } from "@/lib/data-store";
 import { formatCurrencyVND } from "@/lib/vietqr";
 
@@ -368,7 +370,10 @@ export default function AdminBranchesAndClassesPage() {
                   resolveCanonicalCoachId(u.id || u.email) === resolveCanonicalCoachId(cls.coachId)
               );
               const students = dataStore.students.filter((s) => s.status !== "DELETED" && s.classIds.includes(cls.id));
-              const sessions = dataStore.sessions.filter((s) => s.classId === cls.id);
+              const { month: currentMonth, year: currentYear } = getCurrentMonthYear();
+              const sessions = dataStore.sessions.filter(
+                (s) => s.classId === cls.id && matchesMonthYear(s.date, currentMonth, currentYear)
+              );
 
               return (
                 <div
@@ -425,7 +430,7 @@ export default function AdminBranchesAndClassesPage() {
                     {/* Số Buổi Đã Diễn Ra */}
                     <div className="mt-4 rounded bg-slate-50 p-2.5 text-xs text-slate-600 border border-slate-100 flex items-center justify-between">
                       <span>
-                        Số buổi đã diễn ra tháng 10: <strong>{sessions.length} buổi</strong>
+                        Số buổi đã diễn ra tháng {currentMonth}: <strong>{sessions.length} buổi</strong>
                       </span>
                       <span className="text-[11px] font-semibold text-brand-primary">
                         {cls.isActive !== false ? "Đang hoạt động" : "Tạm dừng"}

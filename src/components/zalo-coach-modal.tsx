@@ -39,8 +39,9 @@ export default function ZaloCoachModal({
 
   if (!isOpen) return null;
 
-  // Lấy danh sách HLV
+  // Lấy danh sách HLV và tính hóa đơn cho đúng tháng/năm đang chọn
   const coaches = dataStore.users.filter((u) => u.role === "COACH");
+  const monthInvoices = dataStore.calculateInvoicesForMonth(month, year);
 
   // Xây dựng dữ liệu lớp & học phí cho từng HLV
   const coachDataList = coaches.map((coach) => {
@@ -52,9 +53,7 @@ export default function ZaloCoachModal({
 
     const classesInfo = coachClasses.map((cls) => {
       const branch = dataStore.branches.find((b) => b.id === cls.branchId);
-      const invoices = dataStore.invoices.filter(
-        (inv) => inv.classId === cls.id && inv.month === month && inv.year === year
-      );
+      const invoices = monthInvoices.filter((inv) => inv.classId === cls.id);
 
       const totalAmount = invoices.reduce((sum, i) => sum + i.totalAmount, 0);
       const students = invoices.map((inv) => {

@@ -29,6 +29,8 @@ import {
   STANDARD_BOOKS,
   resolveCanonicalCoachId,
   getCoachClasses,
+  getCurrentMonthYear,
+  getSelectableYears,
 } from "@/lib/data-store";
 import { formatCurrencyVND } from "@/lib/vietqr";
 import confetti from "canvas-confetti";
@@ -37,8 +39,8 @@ import * as XLSX from "xlsx";
 export default function CoachBooksPage() {
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [currentCoachId, setCurrentCoachId] = useState<string>("");
-  const [month, setMonth] = useState<number>(10);
-  const [year, setYear] = useState<number>(2026);
+  const [month, setMonth] = useState<number>(() => getCurrentMonthYear().month);
+  const [year, setYear] = useState<number>(() => getCurrentMonthYear().year);
   const [activeTab, setActiveTab] = useState<"ALL" | "OUTSIDE" | "CLASS">("ALL");
   const [searchKeyword, setSearchKeyword] = useState<string>("");
   const [selectedClassFilter, setSelectedClassFilter] = useState<string>("ALL");
@@ -325,7 +327,7 @@ export default function CoachBooksPage() {
               onChange={(e) => setYear(Number(e.target.value))}
               className="text-xs font-bold text-slate-700 outline-none cursor-pointer bg-transparent"
             >
-              {[2025, 2026, 2027].map((y) => (
+              {getSelectableYears(year).map((y) => (
                 <option key={y} value={y}>
                   {y}
                 </option>

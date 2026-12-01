@@ -22,33 +22,50 @@ import {
   QrCode,
   Send,
 } from "lucide-react";
-import { dataStore, BranchData, ClassroomData, MonthlyInvoiceData, resolveCanonicalCoachId } from "@/lib/data-store";
+import {
+  dataStore,
+  BranchData,
+  ClassroomData,
+  MonthlyInvoiceData,
+  resolveCanonicalCoachId,
+  getCurrentMonthYear,
+  getSelectableYears,
+  matchesMonthYear,
+} from "@/lib/data-store";
 import { formatCurrencyVND } from "@/lib/vietqr";
 
 export default function AdminDashboardPage() {
   const [selectedBranchId, setSelectedBranchId] = useState<string>("ALL");
-  const [month, setMonth] = useState<number>(10);
-  const [year, setYear] = useState<number>(2026);
+  const [month, setMonth] = useState<number>(() => getCurrentMonthYear().month);
+  const [year, setYear] = useState<number>(() => getCurrentMonthYear().year);
   const [invoices, setInvoices] = useState<MonthlyInvoiceData[]>([]);
   const [currentUser, setCurrentUser] = useState<any>(null);
+  const [syncTick, setSyncTick] = useState(0);
 
   // Load user & check role
   useEffect(() => {
-    const stored = localStorage.getItem("kttll_user");
-    if (stored) {
-      try {
-        const u = JSON.parse(stored);
-        const canonicalId = resolveCanonicalCoachId(u.id || u.email);
-        const dbUser = dataStore.users.find(
-          (x) => x.id === u.id || x.id === canonicalId || (u.email && x.email.toLowerCase() === u.email.toLowerCase())
-        );
-        const merged = dbUser ? { ...u, ...dbUser } : u;
-        setCurrentUser(merged);
-        if (merged.systemRole === "CHUCOSO" && merged.branchId) {
-          setSelectedBranchId(merged.branchId);
-        }
-      } catch (e) {}
-    }
+    const loadUser = () => {
+      const stored = localStorage.getItem("kttll_user");
+      if (stored) {
+        try {
+          const u = JSON.parse(stored);
+          const canonicalId = resolveCanonicalCoachId(u.id || u.email);
+          const dbUser = dataStore.users.find(
+            (x) => x.id === u.id || x.id === canonicalId || (u.email && x.email.toLowerCase() === u.email.toLowerCase())
+          );
+          const merged = dbUser ? { ...u, ...dbUser } : u;
+          setCurrentUser(merged);
+          if (merged.systemRole === "CHUCOSO" && merged.branchId) {
+            setSelectedBranchId(merged.branchId);
+          }
+        } catch (e) {}
+      }
+    };
+    loadUser();
+    dataStore.syncWithDatabase().then(() => {
+      loadUser();
+      setSyncTick((t) => t + 1);
+    });
   }, []);
 
   const isBranchManager = currentUser?.systemRole === "CHUCOSO";
@@ -56,13 +73,13 @@ export default function AdminDashboardPage() {
 
   // Load and calculate invoices
   const refreshInvoices = () => {
-    dataStore.recalculateAllInvoices(month, year);
-    setInvoices([...dataStore.invoices]);
+    const calculated = dataStore.recalculateAllInvoices(month, year);
+    setInvoices([...calculated]);
   };
 
   useEffect(() => {
     refreshInvoices();
-  }, [month, year]);
+  }, [month, year, syncTick]);
 
   // Danh sách các lớp học được chia sẻ với Admin
   const adminClasses = dataStore.classes.filter((c) => c.shareWithAdmin !== false);
@@ -105,6 +122,7 @@ export default function AdminDashboardPage() {
   let totalSessionRecords = 0;
   let totalPresentRecords = 0;
   dataStore.sessions.forEach((s) => {
+    if (!matchesMonthYear(s.date, month, year)) return;
     if (selectedBranchId !== "ALL" && !branchClassIds.has(s.classId)) return;
     s.records.forEach((r) => {
       totalSessionRecords++;
@@ -114,13 +132,13 @@ export default function AdminDashboardPage() {
   const attendanceRate =
     totalSessionRecords > 0
       ? Math.round((totalPresentRecords / totalSessionRecords) * 100)
-      : 92;
+      : 0;
 
   // 1-Click toggle trạng thái thanh toán
   const togglePaymentStatus = (invId: string) => {
     const inv = dataStore.invoices.find((i) => i.id === invId);
     if (inv) {
-      inv.status = inv.status === "PAID" ? "PENDING" : "PAID";
+      dataStore.updateInvoiceStatus(inv.id, inv.status === "PAID" ? "PENDING" : "PAID");
       refreshInvoices();
     }
   };
@@ -199,7 +217,7 @@ export default function AdminDashboardPage() {
             </div>
           )}
 
-          {/* Month selector */}
+          {/* Month & Year selector */}
           <select
             value={month}
             onChange={(e) => setMonth(Number(e.target.value))}
@@ -207,7 +225,18 @@ export default function AdminDashboardPage() {
           >
             {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((m) => (
               <option key={m} value={m}>
-                Tháng {m}/{year}
+                Tháng {m}
+              </option>
+            ))}
+          </select>
+          <select
+            value={year}
+            onChange={(e) => setYear(Number(e.target.value))}
+            className="rounded border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-brand-primary focus:outline-none cursor-pointer"
+          >
+            {getSelectableYears(year).map((y) => (
+              <option key={y} value={y}>
+                Năm {y}
               </option>
             ))}
           </select>

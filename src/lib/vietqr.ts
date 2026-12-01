@@ -229,6 +229,6 @@ export function formatCurrencyVND(amount: number): string {
  */
 export function formatTuitionTransferContent(studentName?: string, month?: number): string {
   const cleanName = (studentName || "Học viên").trim();
-  const m = month ?? 10;
+  const m = month ?? (new Date().getMonth() + 1);
   return `${cleanName} gửi HP T${m}`;
 }

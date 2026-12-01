@@ -21,7 +21,14 @@ import {
   UserCheck,
   Coins,
 } from "lucide-react";
-import { dataStore, UserData, resolveCanonicalCoachId, getCoachClasses } from "@/lib/data-store";
+import {
+  dataStore,
+  UserData,
+  resolveCanonicalCoachId,
+  getCoachClasses,
+  getCurrentMonthYear,
+  matchesMonthYear,
+} from "@/lib/data-store";
 import confetti from "canvas-confetti";
 
 export default function AdminCoachesPage() {
@@ -313,8 +320,11 @@ export default function AdminCoachesPage() {
         {coaches.map((coach) => {
           const branch = dataStore.branches.find((b) => b.id === coach.branchId);
           const coachClasses = getCoachClasses(coach.id, coach.email);
-          const sessionsTaught = dataStore.sessions.filter((s) =>
-            coachClasses.some((c) => c.id === s.classId)
+          const { month: currentMonth, year: currentYear } = getCurrentMonthYear();
+          const sessionsTaught = dataStore.sessions.filter(
+            (s) =>
+              coachClasses.some((c) => c.id === s.classId) &&
+              matchesMonthYear(s.date, currentMonth, currentYear)
           ).length;
 
           const tuitionPct = coach.tuitionRatePercent ?? 50;
@@ -444,7 +454,7 @@ export default function AdminCoachesPage() {
                   </p>
                 </div>
                 <div>
-                  <p className="text-[10px] font-semibold text-slate-400">Ca Đã Dạy T10</p>
+                  <p className="text-[10px] font-semibold text-slate-400">Ca Đã Dạy T{currentMonth}</p>
                   <p className="mt-0.5 text-sm font-black text-brand-primary">
                     {sessionsTaught} ca
                   </p>

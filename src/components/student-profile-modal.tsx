@@ -23,7 +23,13 @@ import {
   Image as ImageIcon,
   Loader2,
 } from "lucide-react";
-import { StudentData, ClassroomData, dataStore } from "@/lib/data-store";
+import {
+  StudentData,
+  ClassroomData,
+  dataStore,
+  getCurrentMonthYear,
+  matchesMonthYear,
+} from "@/lib/data-store";
 import { formatCurrencyVND } from "@/lib/vietqr";
 import { CHESS_AVATARS, getStudentAvatarUrl } from "@/lib/chess-avatars";
 
@@ -184,8 +190,11 @@ export const StudentProfileModal: React.FC<StudentProfileModalProps> = ({
   const studentAvatar = avatar || getStudentAvatarUrl(student.avatar, student.fullName);
   const age = student.birthYear ? new Date().getFullYear() - student.birthYear : null;
 
-  // Thống kê buổi học của học viên trong lớp hiện tại
-  const sessionsOfClass = dataStore.sessions.filter((s) => s.classId === currentClassInfo?.id);
+  // Thống kê buổi học của học viên trong lớp hiện tại theo tháng hiện tại
+  const { month: currentMonth, year: currentYear } = getCurrentMonthYear();
+  const sessionsOfClass = dataStore.sessions.filter(
+    (s) => s.classId === currentClassInfo?.id && matchesMonthYear(s.date, currentMonth, currentYear)
+  );
   const totalAttended = sessionsOfClass.reduce((cnt, s) => {
     const r = s.records.find((rec) => rec.studentId === student.id);
     return cnt + (r && r.status === "PRESENT" ? 1 : 0);
@@ -515,7 +524,7 @@ export const StudentProfileModal: React.FC<StudentProfileModalProps> = ({
                   <p className="text-lg font-bold text-brand-primary mt-0.5">
                     {totalAttended} buổi
                   </p>
-                  <span className="text-[10px] text-slate-500">Tháng 10/2026</span>
+                  <span className="text-[10px] text-slate-500">Tháng {currentMonth}/{currentYear}</span>
                 </div>
 
                 <div className="rounded bg-slate-50 p-3">
