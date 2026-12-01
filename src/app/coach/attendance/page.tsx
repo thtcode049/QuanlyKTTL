@@ -50,6 +50,7 @@ import {
   isTrialRecord,
   hasUsedFreeTrial,
   TRIAL_NOTE_TAG,
+  matchesMonthYear,
 } from "@/lib/data-store";
 import {
   formatLocalDate,
@@ -75,9 +76,7 @@ function AttendanceContent() {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   });
-  const [topic, setTopic] = useState<string>(
-    "Chiến thuật Cờ vua: Đòn Chĩa Đôi & Phối hợp Chiếu Hết"
-  );
+  const [topic, setTopic] = useState<string>("");
   const [saveSuccess, setSaveSuccess] = useState<boolean>(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [dataRefreshTrigger, setDataRefreshTrigger] = useState<number>(0);
@@ -313,6 +312,7 @@ function AttendanceContent() {
         };
       });
     } else {
+      setTopic("");
       allStds.forEach((std) => {
         const isTrial = initialTrialIds.includes(std.id);
         const isMakeup = !isTrial && initialMakeupIds.includes(std.id);
@@ -636,11 +636,12 @@ function AttendanceContent() {
       (s) => s.classId === selectedClass.id && s.date === sessionDate
     );
 
+    const cleanTopic = topic.trim();
     const newSession: AttendanceSessionData = {
       id: `sess-${selectedClass.id}-${sessionDate}`,
       classId: selectedClass.id,
       date: sessionDate,
-      topic: topic || "Buổi học cờ vua",
+      topic: cleanTopic,
       records: sessionRecords,
     };
 
@@ -663,7 +664,7 @@ function AttendanceContent() {
         body: JSON.stringify({
           classId: selectedClass.id,
           date: sessionDate,
-          topic: topic || "Buổi học cờ vua",
+          topic: cleanTopic,
           records: sessionRecords,
         }),
       }).catch((err) => console.warn("Lỗi lưu điểm danh lên máy chủ Supabase:", err));
@@ -1033,9 +1034,12 @@ function AttendanceContent() {
   );
   const coachBookCommissionInSession = Math.round(totalBookPriceInSession * 0.3);
 
-  // Lịch sử các buổi học của lớp này
+  // Lịch sử các buổi học của lớp này theo tháng của ngày đang chọn điểm danh
+  const historyYearMonth = sessionDate && sessionDate.length >= 7 ? sessionDate.slice(0, 7) : selectedMonth;
+  const [historyYear, historyMonth] = historyYearMonth.split("-").map(Number);
+
   const pastSessions = dataStore.sessions
-    .filter((s) => s.classId === selectedClass?.id)
+    .filter((s) => s.classId === selectedClass?.id && matchesMonthYear(s.date, historyMonth, historyYear))
     .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
   const handleSelectClass = (classId: string) => {
@@ -1912,13 +1916,15 @@ function AttendanceContent() {
             <div className="flex items-center gap-2 border-b border-slate-100 pb-2.5">
               <History className="h-4 w-4 text-brand-primary" />
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                Lịch Sử Các Buổi Đã Điểm Danh ({selectedClass?.name})
+                Lịch Sử Các Buổi Đã Điểm Danh ({selectedClass?.name}) — Tháng {historyMonth}/{historyYear}
               </h3>
             </div>
 
             <div className="mt-2 divide-y divide-slate-100">
               {pastSessions.length === 0 ? (
-                <div className="py-4 text-center text-xs text-slate-400">Chưa có buổi học nào được lưu cho lớp này.</div>
+                <div className="py-4 text-center text-xs text-slate-400">
+                  Chưa có buổi học nào được lưu cho lớp này trong tháng {historyMonth}/{historyYear}.
+                </div>
               ) : (
                 pastSessions.map((sess) => {
                   const pCount = sess.records.filter((r) => r.status === "PRESENT").length;
@@ -1943,7 +1949,9 @@ function AttendanceContent() {
                               year: "numeric",
                             })}
                           </span>
-                          <span className="text-xs text-slate-500">— {sess.topic}</span>
+                          {sess.topic?.trim() ? (
+                            <span className="text-xs text-slate-500">— {sess.topic}</span>
+                          ) : null}
                         </div>
                       </div>
 

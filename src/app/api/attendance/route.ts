@@ -24,7 +24,7 @@ export async function GET(request: Request) {
       id: sess.id,
       classId: sess.classId,
       date: typeof sess.date === "string" ? sess.date : sess.date.toISOString().split("T")[0],
-      topic: sess.topic || "Buổi học cờ vua",
+      topic: sess.topic || "",
       records: sess.records.map((r) => ({
         id: r.id,
         sessionId: r.sessionId,
@@ -77,6 +77,8 @@ export async function POST(request: Request) {
 
     let dbSessionId = `sess-${classId}-${date}`;
 
+    const cleanTopic = typeof topic === "string" ? topic.trim() : "";
+
     if (classExists) {
       // Tìm buổi học đã tồn tại trong ngày này của lớp
       const existingSession = await prisma.attendanceSession.findFirst({
@@ -94,7 +96,7 @@ export async function POST(request: Request) {
         // Cập nhật chủ đề
         await prisma.attendanceSession.update({
           where: { id: existingSession.id },
-          data: { topic: topic || "Buổi học cờ vua" },
+          data: { topic: cleanTopic },
         });
 
         // Xóa các bản ghi điểm danh cũ của buổi này
@@ -107,7 +109,7 @@ export async function POST(request: Request) {
           data: {
             classId,
             date: sessionDate,
-            topic: topic || "Buổi học cờ vua",
+            topic: cleanTopic,
           },
         });
         dbSessionId = createdSession.id;
@@ -159,7 +161,7 @@ export async function POST(request: Request) {
       id: dbSessionId,
       classId,
       date: typeof date === "string" ? date : sessionDate.toISOString().split("T")[0],
-      topic: topic || "Buổi học cờ vua",
+      topic: cleanTopic,
       records: formattedRecords,
     };
 

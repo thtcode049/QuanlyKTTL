@@ -100,7 +100,7 @@ export async function GET(request: Request) {
       id: sess.id,
       classId: sess.classId,
       date: typeof sess.date === "string" ? sess.date : sess.date.toISOString().split("T")[0],
-      topic: sess.topic || "Buổi học cờ vua",
+      topic: sess.topic || "",
       records: sess.records.map((r) => ({
         id: r.id,
         sessionId: r.sessionId,
