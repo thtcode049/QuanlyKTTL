@@ -44,7 +44,7 @@ LOG_DIR = DATA_DIR / "logs"
 CONFIG_FILE = DATA_DIR / "config.json"
 SENT_HISTORY_FILE = DATA_DIR / "sent_history.json"
 ZALO_URL = "https://chat.zalo.me/"
-APP_VERSION = "2.2.3"
+APP_VERSION = "2.2.4"
 DEFAULT_GREETING_TEMPLATE = (
     "CLB Cờ vua Kiện Tướng Tương Lai gửi Quý phụ huynh Thẻ Báo Học Phí tháng {month}/{year} của em {studentName} ({studentCode})."
 )
@@ -312,7 +312,11 @@ def get_card_image_path(item: dict) -> Path:
             "d": item.get("presentDates", []),
             "cl": item.get("classList", []),
             "sr": item.get("surcharges", []),
+            "co": item.get("customOrganizationName", ""),
             "ct": item.get("customTitle", ""),
+            "ci": item.get("customIntro", ""),
+            "cf": item.get("customFooterNote", ""),
+            "tt": item.get("templateType", ""),
             "tc": item.get("transferContent", ""),
             "qr": item.get("vietQrUrl", ""),
         },
@@ -329,9 +333,23 @@ def get_card_image_path(item: dict) -> Path:
 def build_invoice_html(data: dict) -> str:
     student_name = data.get("studentName", "Học viên")
     student_code = data.get("studentCode", "HS")
-    custom_title = data.get("customTitle")
+    template_type = str(data.get("templateType") or "").upper()
+    is_private = bool(data.get("isPrivateClass")) or template_type == "PRIVATE"
+    custom_org = str(data.get("customOrganizationName") or "").strip()
+    custom_title = str(data.get("customTitle") or "").strip()
+    custom_intro = str(data.get("customIntro") or "").strip()
+    custom_footer = str(data.get("customFooterNote") or "").strip()
     month = data.get("month", datetime.now().month)
     year = data.get("year", datetime.now().year)
+
+    default_org = "Lớp Cờ vua riêng của HLV" if is_private else "CLB Cờ vua Kiện Tướng Tương Lai"
+    org_name = custom_org or default_org
+    default_title = (
+        f"THÔNG BÁO HỌC PHÍ THÁNG {month}/{year}"
+        if is_private
+        else f"[KTTL] THÔNG BÁO HỌC PHÍ THÁNG {month}/{year}"
+    )
+    rendered_title = custom_title or default_title
 
     # Lọc bỏ hoàn toàn các lớp 0 buổi khỏi phiếu thu
     raw_class_list = data.get("classList") or []
@@ -460,6 +478,30 @@ def build_invoice_html(data: dict) -> str:
           {"".join(surcharge_rows)}
         </div>"""
 
+    if custom_intro:
+        intro_clean = (
+            custom_intro
+            .replace("{studentName}", str(student_name))
+            .replace("{studentCode}", str(student_code))
+            .replace("{month}", str(month))
+            .replace("{year}", str(year))
+            .replace("{className}", str(class_name))
+            .replace("{totalAmount}", str(total_amount))
+        )
+        intro_html = html.escape(intro_clean).replace("\n", "<br>")
+    else:
+        intro_html = (
+            f"Kính gửi phụ huynh em <strong>{html.escape(str(student_name))}</strong>, "
+            f"{html.escape(org_name)} xin gửi bảng tổng kết học phí tháng {month}/{year} "
+            f"theo nguyên tắc <em>Thực học - Thực trả</em>."
+        )
+
+    extra_footer_html = (
+        f'<p class="qr-footer-note" style="margin-top:6px;color:#0f172a;font-weight:600;">{html.escape(custom_footer).replace(chr(10), "<br>")}</p>'
+        if custom_footer
+        else ""
+    )
+
     return f"""<!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -522,6 +564,13 @@ def build_invoice_html(data: dict) -> str:
       padding: 5px 12px;
       border-radius: 10px;
       text-transform: uppercase;
+    }}
+    .org-subtitle {{
+      margin-top: 8px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #059669;
+      letter-spacing: 0.2px;
     }}
     .title {{
       margin-top: 10px;
@@ -723,9 +772,10 @@ def build_invoice_html(data: dict) -> str:
     </div>
     <div class="card-header">
       <span class="badge-month">HỌC PHÍ THÁNG {month}/{year}</span>
-      <h1 class="title">{html.escape(str(custom_title)) if custom_title else f"[KTTL] THÔNG BÁO HỌC PHÍ THÁNG {month}/{year}"}</h1>
+      <div class="org-subtitle">{html.escape(org_name)}</div>
+      <h1 class="title">{html.escape(rendered_title)}</h1>
       <p class="intro">
-        Kính gửi phụ huynh em <strong>{html.escape(str(student_name))}</strong>, CLB Cờ vua Kiện Tướng Tương Lai xin gửi bảng tổng kết học phí tháng {month}/{year} theo nguyên tắc <em>Thực học - Thực trả</em>.
+        {intro_html}
       </p>
     </div>
     <div class="details-table">
@@ -756,6 +806,7 @@ def build_invoice_html(data: dict) -> str:
         <img src="{viet_qr_url}" alt="VietQR" id="qrImg">
       </div>
       <p class="qr-footer-note">Quét mã QR bằng App Ngân Hàng bất kỳ để chuyển khoản tự động chính xác.</p>
+      {extra_footer_html}
     </div>
     <div class="card-footer-cta">
       <span>📱 Quét mã QR bằng App Ngân Hàng để đóng học phí</span>
@@ -819,7 +870,22 @@ class ZaloWorker(threading.Thread):
                         elif cmd == "send_text":
                             self._send_text_batch(**kw)
                     except Exception as e:
-                        self.log(f"Lỗi: {e}", "error")
+                        self.log(f"Lỗi nghiêm trọng trong tiến trình ({cmd}): {e}", "error")
+                        if cmd in ("send_cards", "send_text"):
+                            self.emit(
+                                "done",
+                                {
+                                    "counts": {"OK": 0, "NOT_FOUND": 0, "ERROR": 0, "NO_PHONE": 0},
+                                    "total": len(kw.get("items") or kw.get("phones") or []),
+                                    "processed": 0,
+                                    "stopped": False,
+                                    "incomplete": True,
+                                    "abort_reason": f"Tiến trình bị gián đoạn bất ngờ: {e}",
+                                    "failed_list": [],
+                                    "unprocessed_list": [],
+                                    "log": "",
+                                },
+                            )
                     finally:
                         self.emit("idle", None)
                 self._close()
@@ -1028,34 +1094,59 @@ class ZaloWorker(threading.Thread):
         page = self.page
         self._last_open_chat_error = "Không tìm thấy tài khoản Zalo (có thể chặn tìm kiếm SĐT hoặc chưa kết bạn)"
         try:
-            # 1. Tìm ô tìm kiếm và điền SĐT
+            # 1. Tìm ô tìm kiếm, xóa sạch kết quả cũ rồi mới điền SĐT mới
             search = page.locator("input#contact-search-input, input[placeholder*='Tìm kiếm']").first
             search.click(timeout=5000)
             search.fill("")
+            page.wait_for_timeout(300)
             search.fill(phone)
-            # Chờ Zalo truy vấn danh bạ qua mạng
-            page.wait_for_timeout(1500)
 
+            # Chờ linh hoạt tối đa `timeout` giây (tối thiểu 4.5s) để tránh bỏ sót khi mạng Zalo phản hồi chậm
             found = False
+            deadline = time.time() + max(float(timeout or 6.0), 4.5)
+            started_at = time.time()
 
-            # 2. Tìm kết quả trong dropdown tìm kiếm:
-            # Zalo Web LUÔN tạo div[id^='friend-item-'] khi tìm thấy người dùng (bạn bè hoặc qua SĐT)
-            friend_items = page.locator("div[id^='friend-item-']")
-            if friend_items.count() > 0 and friend_items.first.is_visible():
-                friend_items.first.click()
-                found = True
-                page.wait_for_timeout(800)
-            else:
-                # Kiểm tra nếu có kết quả tìm kiếm theo SĐT trong danh sách tìm kiếm
+            while time.time() < deadline:
+                if self.stop_event.is_set():
+                    return False
+
+                # 2. Kiểm tra kết quả bạn bè / tài khoản Zalo trong dropdown tìm kiếm
+                friend_items = page.locator("div[id^='friend-item-']")
+                if friend_items.count() > 0 and friend_items.first.is_visible():
+                    friend_items.first.click()
+                    found = True
+                    page.wait_for_timeout(900)
+                    break
+
                 phone_items = page.locator(f".search-list div:has-text('{phone}')")
                 if phone_items.count() > 0 and phone_items.first.is_visible():
                     phone_items.first.click()
                     found = True
-                    page.wait_for_timeout(800)
+                    page.wait_for_timeout(900)
+                    break
+
+                # Sau ít nhất 1.5s, kiểm tra nếu Zalo đã báo rõ không tìm thấy / chặn tìm kiếm thì dừng chờ sớm
+                if time.time() - started_at >= 1.5:
+                    try:
+                        no_res = page.locator(".search-list, #search-result, .global-search-no-result").first
+                        if no_res.count() > 0 and no_res.is_visible():
+                            search_text = no_res.inner_text(timeout=300).lower()
+                            if any(kw in search_text for kw in ("chặn tìm kiếm", "không cho phép tìm kiếm", "không cho phép người lạ")):
+                                self._last_open_chat_error = "Tài khoản Zalo chặn tìm kiếm qua SĐT"
+                                break
+                            if any(kw in search_text for kw in ("chưa đăng ký", "không tồn tại")):
+                                self._last_open_chat_error = "SĐT chưa đăng ký tài khoản Zalo"
+                                break
+                            if any(kw in search_text for kw in ("không tìm thấy kết quả", "không có kết quả")):
+                                self._last_open_chat_error = "Không tìm thấy tài khoản Zalo (chặn tìm kiếm SĐT hoặc chưa đăng ký)"
+                                break
+                    except Exception:
+                        pass
+
+                page.wait_for_timeout(300)
 
             # 3. Nếu KHÔNG tìm thấy bất kỳ kết quả nào cho SĐT này:
             if not found:
-                # Đọc thông báo từ Zalo Web để phân biệt chặn tìm kiếm / chưa đăng ký
                 try:
                     search_text = page.locator(".search-list, #search-result, .global-search-no-result").first.inner_text(timeout=500).lower()
                     if any(kw in search_text for kw in ("chặn tìm kiếm", "không cho phép tìm kiếm", "không cho phép người lạ")):
@@ -1064,7 +1155,6 @@ class ZaloWorker(threading.Thread):
                         self._last_open_chat_error = "SĐT chưa đăng ký tài khoản Zalo"
                 except Exception:
                     pass
-                # Xóa sạch ô tìm kiếm và đóng popup, trả về False ngay lập tức!
                 search.fill("")
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(300)
@@ -1077,7 +1167,7 @@ class ZaloWorker(threading.Thread):
             # Kiểm tra nếu tài khoản chặn nhận tin nhắn từ người lạ
             try:
                 chat_text = page.locator("article#chatView, div#chatInput").first.inner_text(timeout=500).lower()
-                if any(kw in chat_text for kw in ("chặn tin nhắn từ người lạ", "không nhận tin nhắn từ người lạ")):
+                if any(kw in chat_text for kw in ("chặn tin nhắn từ người lạ", "không nhận tin nhắn từ người lạ", "người dùng đã chặn")):
                     self._last_open_chat_error = "Tài khoản Zalo chặn nhận tin nhắn từ người lạ"
                     return False
             except Exception:
@@ -1085,17 +1175,92 @@ class ZaloWorker(threading.Thread):
 
             # Kiểm tra ô nhập tin nhắn richInput của cuộc trò chuyện vừa mở
             chat_input = page.locator("article#chatView div#richInput, div#chatInput div#richInput, div#richInput").first
-            if chat_input.is_visible():
+            try:
+                chat_input.wait_for(state="visible", timeout=3500)
                 return True
+            except Exception:
+                pass
 
             self._last_open_chat_error = "Không mở được khung chat Zalo (tài khoản hạn chế nhắn tin)"
             return False
         except Exception as e:
+            self._last_open_chat_error = f"Lỗi mở khung chat Zalo: {str(e).splitlines()[0]}"
             try:
                 page.keyboard.press("Escape")
             except Exception:
                 pass
             return False
+
+    def _snapshot_chat_state(self) -> dict:
+        """Đọc trạng thái hiện tại của khung chat để xác minh chắc chắn ảnh đã thực sự được gửi đi."""
+        try:
+            return self.page.evaluate(
+                """() => {
+                    const view = document.querySelector('article#chatView');
+                    const input = document.querySelector('#chatInput') || (view ? view.querySelector('#chatInput') : null);
+                    const hasView = Boolean(view);
+                    let imgCount = 0;
+                    let msgCount = 0;
+                    if (view) {
+                        const imgs = view.querySelectorAll('img');
+                        for (const img of imgs) {
+                            if (input && input.contains(img)) continue;
+                            const r = img.getBoundingClientRect();
+                            if (r.width >= 36 && r.height >= 36) imgCount += 1;
+                        }
+                        msgCount = view.querySelectorAll('[data-id^="div_SentMsg"], .chat-item, .message-item, [class*="card--picture"]').length;
+                    }
+                    let hasPendingPreview = false;
+                    if (input) {
+                        const preImgs = input.querySelectorAll('img, [class*="preview"] img, [class*="thumb"] img');
+                        for (const p of preImgs) {
+                            const r = p.getBoundingClientRect();
+                            if (r.width >= 32 && r.height >= 32) {
+                                hasPendingPreview = true;
+                                break;
+                            }
+                        }
+                    }
+                    let hasModal = false;
+                    const modalBtns = document.querySelectorAll('.modal-dialog button, .modal-dialog div[role="button"], .modal button, .modal div[role="button"]');
+                    for (const btn of modalBtns) {
+                        const txt = (btn.innerText || '').trim();
+                        if (txt === 'Gửi' || txt.startsWith('Gửi ')) {
+                            const r = btn.getBoundingClientRect();
+                            if (r.width > 0 && r.height > 0) {
+                                hasModal = true;
+                                break;
+                            }
+                        }
+                    }
+                    return { hasView, imgCount, msgCount, hasPendingPreview, hasModal };
+                }"""
+            )
+        except Exception:
+            return {"hasView": False, "imgCount": 0, "msgCount": 0, "hasPendingPreview": False, "hasModal": False}
+
+    def _detect_chat_block_reason(self) -> str:
+        """Kiểm tra thông báo chặn nhắn tin / lỗi gửi từ Zalo Web."""
+        try:
+            txt = self.page.evaluate(
+                """() => {
+                    const parts = [];
+                    for (const sel of ['article#chatView', 'div#chatInput', '.toast', '.zl-toast', '.notification']) {
+                        document.querySelectorAll(sel).forEach(el => {
+                            const t = (el.innerText || '').trim();
+                            if (t) parts.push(t.slice(-600));
+                        });
+                    }
+                    return parts.join('\\n').toLowerCase();
+                }"""
+            )
+            if any(kw in txt for kw in ("chặn tin nhắn từ người lạ", "không nhận tin nhắn từ người lạ")):
+                return "Tài khoản Zalo chặn nhận tin nhắn từ người lạ"
+            if any(kw in txt for kw in ("người dùng đã chặn", "bị chặn nhắn tin", "không thể gửi tin nhắn cho người này")):
+                return "Tài khoản Zalo chặn nhắn tin"
+        except Exception:
+            pass
+        return ""
 
     # --- GÕ VÀ GỬI TIN NHẮN VĂN BẢN HOÀN CHỈNH ---
     def _type_and_send_message(self, text: str) -> bool:
@@ -1189,12 +1354,20 @@ class ZaloWorker(threading.Thread):
             chat_input = page.locator("article#chatView div#richInput, div#chatInput div#richInput, div#richInput").first
             chat_input.wait_for(state="visible", timeout=7000)
 
-            # 3. Gửi lời chào nếu được cấu hình
+            # 3. Gửi lời chào nếu được cấu hình (ưu tiên mẫu lời chào riêng theo lớp KTTL / lớp riêng HLV nếu có)
             if cfg.send_greeting_text:
-                greeting = format_greeting_message(cfg.greeting_template, item)
+                custom_greeting = str(item.get("customGreeting") or "").strip()
+                greeting = (
+                    format_greeting_message(custom_greeting, item)
+                    if custom_greeting
+                    else format_greeting_message(cfg.greeting_template, item)
+                )
                 if greeting.strip():
                     self._type_and_send_message(greeting)
-                    page.wait_for_timeout(800)
+                    page.wait_for_timeout(900)
+
+            # Chụp trạng thái khung chat TRƯỚC khi upload ảnh để xác minh ảnh thực sự đã gửi đi
+            before_state = self._snapshot_chat_state()
 
             # 4. Upload ảnh thẻ học phí - 100% TRONG article#chatView
             # TUYỆT ĐỐI KHÔNG CLICK VÀO BẤT KỲ SELECTOR NÀO Ở SIDEBAR
@@ -1210,7 +1383,7 @@ class ZaloWorker(threading.Thread):
                     file_chooser.set_files(str(img_path))
                     file_uploaded = True
                     page.wait_for_timeout(1500)
-            except Exception as e:
+            except Exception:
                 pass
 
             # Cách 2: Paste trực tiếp từ clipboard vào richInput của khung chat hiện tại
@@ -1221,7 +1394,9 @@ class ZaloWorker(threading.Thread):
                         page.wait_for_timeout(300)
                         page.keyboard.press("Control+V")
                         page.wait_for_timeout(1500)
-                        file_uploaded = True
+                        snap = self._snapshot_chat_state()
+                        if snap["hasModal"] or snap["hasPendingPreview"] or snap["imgCount"] > before_state["imgCount"]:
+                            file_uploaded = True
                 except Exception as e:
                     self.log(f"Clipboard paste error: {e}", "warn")
 
@@ -1236,22 +1411,94 @@ class ZaloWorker(threading.Thread):
                 except Exception:
                     pass
 
-            page.wait_for_timeout(1000)
+            if not file_uploaded:
+                return "ERROR", "Không thể tải ảnh phiếu thu lên khung chat Zalo (cần gửi thủ công)"
 
-            # 5. Xác nhận gửi ảnh
-            # Khi upload ảnh, Zalo Web mở popup xem trước ảnh với nút "Gửi"
-            # Thử click nút "Gửi" trong modal xem trước ảnh nếu có
-            try:
-                modal_send = page.locator(".modal-dialog button:has-text('Gửi'), .modal-dialog div[role='button']:has-text('Gửi'), .modal button:has-text('Gửi'), .modal div[role='button']:has-text('Gửi')").first
-                if modal_send.count() and modal_send.is_visible():
-                    modal_send.click()
+            page.wait_for_timeout(800)
+
+            # 5. Xác nhận gửi ảnh (hỗ trợ cả modal xem trước và gửi trực tiếp trong khung chat)
+            def _trigger_send_image():
+                clicked_modal = False
+                try:
+                    modal_send = page.locator(".modal-dialog button:has-text('Gửi'), .modal-dialog div[role='button']:has-text('Gửi'), .modal button:has-text('Gửi'), .modal div[role='button']:has-text('Gửi')").first
+                    if modal_send.count() and modal_send.is_visible():
+                        modal_send.click()
+                        clicked_modal = True
+                        page.wait_for_timeout(1000)
+                except Exception:
+                    pass
+
+                if not clicked_modal:
+                    try:
+                        # Ưu tiên click nút Gửi trong #chatInput nếu ảnh đang ở khay đính kèm
+                        clicked_btn = page.evaluate(
+                            """() => {
+                                const box = document.querySelector('#chatInput') || document.querySelector('article#chatView');
+                                if (!box) return false;
+                                const btn = box.querySelector('div[data-id="btn_Send"], div[class*="send-btn"], div[class*="btn-send"]');
+                                if (btn) {
+                                    const r = btn.getBoundingClientRect();
+                                    if (r.width > 0 && r.height > 0) {
+                                        btn.click();
+                                        return true;
+                                    }
+                                }
+                                return false;
+                            }"""
+                        )
+                        if not clicked_btn:
+                            try:
+                                chat_input.click(timeout=1500)
+                            except Exception:
+                                pass
+                            page.keyboard.press("Enter")
+                    except Exception:
+                        page.keyboard.press("Enter")
                     page.wait_for_timeout(1000)
-            except Exception:
-                pass
 
-            # Nhấn Enter để gửi ảnh đi
-            page.keyboard.press("Enter")
-            page.wait_for_timeout(1200)
+            _trigger_send_image()
+
+            # 6. Xác minh thực tế ảnh đã gửi đi và xuất hiện trong cuộc trò chuyện (tối đa ~3.2s, thử lại 1 lần nếu còn kẹt)
+            confirmed = False
+            retried = False
+            verify_deadline = time.time() + 3.4
+            while time.time() < verify_deadline:
+                block_reason = self._detect_chat_block_reason()
+                if block_reason:
+                    try:
+                        page.keyboard.press("Escape")
+                    except Exception:
+                        pass
+                    return "NOT_FOUND", block_reason
+
+                after_state = self._snapshot_chat_state()
+                sent_appeared = (
+                    (after_state["imgCount"] > before_state["imgCount"])
+                    or (after_state["msgCount"] > before_state["msgCount"])
+                )
+                cleared_composer = (not after_state["hasModal"]) and (not after_state["hasPendingPreview"])
+
+                if cleared_composer and (sent_appeared or not before_state["hasView"]):
+                    confirmed = True
+                    break
+
+                # Nếu sau ~1.5s vẫn chưa gửi xong, thử nhấn gửi lại 1 lần
+                if not retried and (verify_deadline - time.time()) < 1.9:
+                    retried = True
+                    _trigger_send_image()
+                    try:
+                        page.keyboard.press("Enter")
+                    except Exception:
+                        pass
+
+                page.wait_for_timeout(400)
+
+            if not confirmed:
+                try:
+                    page.keyboard.press("Escape")
+                except Exception:
+                    pass
+                return "ERROR", "Chưa xác nhận được ảnh phiếu thu đã gửi trên Zalo (cần kiểm tra/gửi thủ công)"
 
             return "OK", ""
         except PWTimeout as e:
@@ -1261,14 +1508,41 @@ class ZaloWorker(threading.Thread):
 
 
     def _send_cards_batch(self, items: list[dict], cfg: SendConfig):
-        if not self._ensure_logged_in():
-            return
-        LOG_DIR.mkdir(parents=True, exist_ok=True)
-        log_path = LOG_DIR / f"zalo_the_hoc_phi_{datetime.now():%Y%m%d_%H%M%S}.csv"
         total = len(items)
         counts = {"OK": 0, "NOT_FOUND": 0, "ERROR": 0, "NO_PHONE": 0}
+        failed_list: list[dict] = []
+        unprocessed_list: list[dict] = []
+        notify_threads: list[threading.Thread] = []
+
+        if not self._ensure_logged_in():
+            for it in items:
+                unprocessed_list.append({
+                    "code": it.get("studentCode", ""),
+                    "name": it.get("studentName", ""),
+                    "phone": it.get("cleanParentPhone") or normalize_phone(it.get("parentPhone", "")) or "",
+                })
+            self.emit(
+                "done",
+                {
+                    "counts": counts,
+                    "total": total,
+                    "processed": 0,
+                    "stopped": self.stop_event.is_set(),
+                    "incomplete": total > 0,
+                    "abort_reason": "Chưa đăng nhập Zalo Web hoặc bị hủy trước khi gửi",
+                    "failed_list": failed_list,
+                    "unprocessed_list": unprocessed_list,
+                    "log": "",
+                },
+            )
+            return
+
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        log_path = LOG_DIR / f"zalo_the_hoc_phi_{datetime.now():%Y%m%d_%H%M%S}.csv"
         sent_since_break = 0
         consecutive_err = 0
+        processed = 0
+        abort_reason = ""
 
         self.log(f"Bắt đầu gửi {total} Thẻ Báo Học Phí. Nhật ký: {log_path.name}", "info")
 
@@ -1278,10 +1552,12 @@ class ZaloWorker(threading.Thread):
 
             for i, item in enumerate(items, 1):
                 if not self._checkpoint():
+                    abort_reason = "Người dùng đã bấm Dừng giữa chừng"
                     break
                 if not self._alive():
                     self.log("Trình duyệt bị đóng, đang mở lại...", "warn")
                     if not self._ensure_logged_in():
+                        abort_reason = "Trình duyệt Zalo bị đóng hoặc mất kết nối giữa chừng"
                         break
 
                 name = item.get("studentName", "")
@@ -1291,25 +1567,19 @@ class ZaloWorker(threading.Thread):
 
                 self.emit("status", f"[{i}/{total}] Đang tạo thẻ & gửi cho em {name} ({phone})...")
 
-                # A. Chuẩn bị ảnh
+                status = "ERROR"
+                detail = ""
                 try:
+                    # A. Chuẩn bị ảnh
                     img_path = self.render_card_image(item)
-                except Exception as img_err:
-                    status, detail = "ERROR", f"Lỗi tạo ảnh: {img_err}"
-                    counts["ERROR"] += 1
-                    w.writerow([datetime.now().strftime("%H:%M:%S"), code, name, phone, amount, status, detail])
-                    f.flush()
-                    self.emit("result", {"i": i, "total": total, "phone": phone, "name": name, "status": status, "detail": detail})
-                    threading.Thread(
-                        target=notify_web_mark_failed,
-                        args=(item, detail, self.log),
-                        daemon=True,
-                    ).start()
-                    continue
+                    # B. Gửi Zalo
+                    status, detail = self._send_card_to_phone(item, img_path, cfg)
+                except Exception as item_err:
+                    status = "ERROR"
+                    detail = f"Lỗi xử lý/gửi thẻ: {item_err}"
 
-                # B. Gửi Zalo
-                status, detail = self._send_card_to_phone(item, img_path, cfg)
-                counts[status] += 1
+                processed += 1
+                counts[status] = counts.get(status, 0) + 1
                 w.writerow([datetime.now().strftime("%H:%M:%S"), code, name, phone, amount, status, detail])
                 f.flush()
                 self.emit("result", {"i": i, "total": total, "phone": phone, "name": name, "status": status, "detail": detail})
@@ -1320,18 +1590,29 @@ class ZaloWorker(threading.Thread):
                     record_student_sent(item)
                     item["zaloSentAt"] = datetime.now().isoformat()
                     self.emit("student_sent_ok", get_student_history_key(item))
-                    threading.Thread(
+                    t = threading.Thread(
                         target=notify_web_mark_sent,
                         args=(item, self.log),
                         daemon=True,
-                    ).start()
+                    )
+                    t.start()
+                    notify_threads.append(t)
                 else:
+                    failed_list.append({
+                        "code": code,
+                        "name": name,
+                        "phone": phone,
+                        "status": status,
+                        "detail": detail,
+                    })
                     # Báo ngược lại hệ thống Web khi gửi thất bại (VD: Zalo chặn tìm kiếm SĐT / không tìm thấy / lỗi gửi)
-                    threading.Thread(
+                    t = threading.Thread(
                         target=notify_web_mark_failed,
                         args=(item, detail, self.log),
                         daemon=True,
-                    ).start()
+                    )
+                    t.start()
+                    notify_threads.append(t)
                     if status == "ERROR":
                         consecutive_err += 1
                         if consecutive_err >= MAX_CONSECUTIVE_ERRORS:
@@ -1349,56 +1630,132 @@ class ZaloWorker(threading.Thread):
                     self.emit("status", f"Đã gửi {cfg.batch_size} thẻ, nghỉ {cfg.batch_pause:.0f}s chống Captcha...")
                     self.log(f"Nghỉ dài {cfg.batch_pause:.0f}s sau {cfg.batch_size} thẻ.", "warn")
                     if not self._sleep(cfg.batch_pause):
+                        abort_reason = "Người dùng đã bấm Dừng trong lúc nghỉ chống Captcha"
                         break
                 else:
                     d = random.uniform(cfg.delay_min, cfg.delay_max)
                     self.emit("status", f"[{i}/{total}] Nghỉ {d:.1f}s...")
                     if not self._sleep(d):
+                        abort_reason = "Người dùng đã bấm Dừng giữa chừng"
                         break
 
+        # Thu thập danh sách các học viên CHƯA ĐƯỢC XỬ LÝ nếu vòng lặp kết thúc sớm
+        if processed < total:
+            for rem in items[processed:]:
+                unprocessed_list.append({
+                    "code": rem.get("studentCode", ""),
+                    "name": rem.get("studentName", ""),
+                    "phone": rem.get("cleanParentPhone") or normalize_phone(rem.get("parentPhone", "")) or "",
+                })
+            if not abort_reason:
+                abort_reason = f"Tiến trình dừng sớm ở {processed}/{total} học viên"
+
+        # Chờ tối đa 3 giây để các request đồng bộ trạng thái về Web hoàn tất
+        for t in notify_threads:
+            try:
+                t.join(timeout=0.4)
+            except Exception:
+                pass
+
         stopped = self.stop_event.is_set()
-        self.emit("done", {"counts": counts, "log": str(log_path), "stopped": stopped})
+        self.emit(
+            "done",
+            {
+                "counts": counts,
+                "total": total,
+                "processed": processed,
+                "stopped": stopped,
+                "incomplete": processed < total,
+                "abort_reason": abort_reason,
+                "failed_list": failed_list,
+                "unprocessed_list": unprocessed_list,
+                "log": str(log_path),
+            },
+        )
 
     # --- GỬI TIN NHẮN VĂN BẢN THƯỜNG ---
     def _send_text_batch(self, phones: list[str], template: str, cfg: SendConfig):
+        total = len(phones)
+        counts = {"OK": 0, "NOT_FOUND": 0, "ERROR": 0}
         if not self._ensure_logged_in():
+            self.emit(
+                "done",
+                {
+                    "counts": counts,
+                    "total": total,
+                    "processed": 0,
+                    "stopped": self.stop_event.is_set(),
+                    "incomplete": total > 0,
+                    "abort_reason": "Chưa đăng nhập Zalo Web hoặc bị hủy trước khi gửi",
+                    "failed_list": [],
+                    "unprocessed_list": [{"code": "", "name": p, "phone": p} for p in phones],
+                    "log": "",
+                },
+            )
             return
         LOG_DIR.mkdir(parents=True, exist_ok=True)
         log_path = LOG_DIR / f"zalo_send_text_{datetime.now():%Y%m%d_%H%M%S}.csv"
-        total = len(phones)
-        counts = {"OK": 0, "NOT_FOUND": 0, "ERROR": 0}
-        sent_since_break = 0
+        processed = 0
+        failed_list: list[dict] = []
+        abort_reason = ""
 
         with open(log_path, "w", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f)
             w.writerow(["thoi_gian", "sdt", "trang_thai", "noi_dung"])
             for i, phone in enumerate(phones, 1):
                 if not self._checkpoint():
+                    abort_reason = "Người dùng đã bấm Dừng giữa chừng"
                     break
-                page = self.page
+                if not self._alive():
+                    if not self._ensure_logged_in():
+                        abort_reason = "Trình duyệt Zalo bị đóng hoặc mất kết nối giữa chừng"
+                        break
                 self.emit("status", f"[{i}/{total}] Đang gửi {phone}...")
                 msg = spin(template)
+                detail = ""
 
                 try:
                     if not self._open_chat_by_phone(phone, timeout=cfg.search_timeout):
                         status = "NOT_FOUND"
+                        detail = getattr(self, "_last_open_chat_error", "Không tìm thấy tài khoản Zalo")
                     else:
                         sent = self._type_and_send_message(msg)
                         status = "OK" if sent else "ERROR"
+                        if not sent:
+                            detail = "Không gửi được tin nhắn văn bản"
                 except Exception as e:
                     status = "ERROR"
+                    detail = str(e)
 
+                processed += 1
                 counts[status] += 1
+                if status != "OK":
+                    failed_list.append({"code": "", "name": phone, "phone": phone, "status": status, "detail": detail})
                 w.writerow([datetime.now().strftime("%H:%M:%S"), phone, status, msg])
                 f.flush()
-                self.emit("result", {"i": i, "total": total, "phone": phone, "name": "", "status": status, "detail": ""})
+                self.emit("result", {"i": i, "total": total, "phone": phone, "name": "", "status": status, "detail": detail})
 
                 if i < total:
                     d = random.uniform(cfg.delay_min, cfg.delay_max)
                     if not self._sleep(d):
+                        abort_reason = "Người dùng đã bấm Dừng giữa chừng"
                         break
 
-        self.emit("done", {"counts": counts, "log": str(log_path), "stopped": self.stop_event.is_set()})
+        unprocessed_list = [{"code": "", "name": p, "phone": p} for p in phones[processed:]] if processed < total else []
+        self.emit(
+            "done",
+            {
+                "counts": counts,
+                "total": total,
+                "processed": processed,
+                "stopped": self.stop_event.is_set(),
+                "incomplete": processed < total,
+                "abort_reason": abort_reason,
+                "failed_list": failed_list,
+                "unprocessed_list": unprocessed_list,
+                "log": str(log_path),
+            },
+        )
 
 
 # ----------------------------------------------------------------------------
@@ -2174,7 +2531,7 @@ class App(ctk.CTk):
             self._set_busy(True)
             self.worker.stop_event.clear()
             self.worker.pause_event.clear()
-            self.worker.submit("send_cards", items=self.sendable_items, cfg=cfg)
+            self.worker.submit("send_cards", items=list(self.sendable_items), cfg=cfg)
         else:
             phones_text = self.txt_text_phones.get("1.0", "end")
             phones, _, _ = parse_phones(phones_text)
@@ -2258,10 +2615,68 @@ class App(ctk.CTk):
                     st = p["status"]
                     self.log(f"[{i}/{total}] {p['name']} ({p['phone']}): {st} {p['detail']}", "ok" if st == "OK" else "warn")
                 elif kind == "done":
-                    c = p["counts"]
-                    head = "⏹ ĐÃ DỪNG" if p["stopped"] else "🏁 HOÀN TẤT"
-                    self.log(f"{head}: Thành công {c.get('OK', 0)} • Lỗi/Không tìm thấy {c.get('NOT_FOUND', 0) + c.get('ERROR', 0)}", "ok")
-                    self.lbl_status.configure(text="Tiến trình đã hoàn thành.")
+                    c = p.get("counts") or {}
+                    ok_cnt = int(c.get("OK", 0))
+                    fail_cnt = int(c.get("NOT_FOUND", 0)) + int(c.get("ERROR", 0)) + int(c.get("NO_PHONE", 0))
+                    total = int(p.get("total", ok_cnt + fail_cnt))
+                    processed = int(p.get("processed", ok_cnt + fail_cnt))
+                    stopped = bool(p.get("stopped"))
+                    failed_list = p.get("failed_list") or []
+                    unproc_list = p.get("unprocessed_list") or []
+                    unproc_cnt = max(len(unproc_list), max(0, total - processed))
+                    abort_reason = str(p.get("abort_reason") or "").strip()
+
+                    if total > 0:
+                        self.progress.set(processed / total)
+
+                    if unproc_cnt == 0 and fail_cnt == 0 and not stopped and total > 0:
+                        self.log(f"🏁 HOÀN TẤT TOÀN BỘ: Đã gửi thành công {ok_cnt}/{total} phiếu thu!", "ok")
+                        self.lbl_status.configure(text=f"🏁 Hoàn tất toàn bộ: {ok_cnt}/{total} thành công.")
+                    else:
+                        head = "⏹ ĐÃ DỪNG GIỮA CHỪNG" if stopped else "⚠️ CHƯA GỬI HẾT DANH SÁCH"
+                        summary_line = (
+                            f"{head} ({processed}/{total}): Thành công {ok_cnt} • "
+                            f"Lỗi/Không gửi được {fail_cnt} • Chưa xử lý {unproc_cnt}"
+                        )
+                        self.log(summary_line, "error" if unproc_cnt > 0 else "warn")
+                        if abort_reason:
+                            self.log(f"   Lý do dừng sớm: {abort_reason}", "error")
+                        for fl in failed_list:
+                            self.log(
+                                f"   ❌ Gửi lỗi: {fl.get('name', '')} ({fl.get('phone', '')}) — {fl.get('detail', fl.get('status', ''))}",
+                                "warn",
+                            )
+                        for up in unproc_list:
+                            self.log(
+                                f"   ⏭️ Chưa gửi tới: {up.get('name', '')} ({up.get('phone', '')})",
+                                "error",
+                            )
+                        self.lbl_status.configure(
+                            text=f"⚠️ Chưa gửi hết: Thành công {ok_cnt}/{total} • Lỗi {fail_cnt} • Chưa gửi {unproc_cnt}"
+                        )
+
+                        # Hiện hộp thoại cảnh báo rõ ràng để HLV không bao giờ bị nhầm là đã gửi đủ
+                        warn_lines = [
+                            f"Tổng danh sách: {total} học viên",
+                            f"✅ Đã xác nhận gửi thành công: {ok_cnt}",
+                            f"❌ Gửi thất bại / Zalo chặn tìm kiếm: {fail_cnt} (đã báo về Web để gửi thủ công)",
+                            f"⏭️ Chưa được xử lý / chưa gửi tới: {unproc_cnt}",
+                        ]
+                        if abort_reason:
+                            warn_lines.append(f"\nLý do dừng sớm: {abort_reason}")
+                        if failed_list:
+                            warn_lines.append("\n--- Danh sách gửi thất bại ---")
+                            for fl in failed_list[:12]:
+                                warn_lines.append(f"• {fl.get('name', '')} ({fl.get('phone', '')}): {fl.get('detail', fl.get('status', ''))}")
+                            if len(failed_list) > 12:
+                                warn_lines.append(f"... và {len(failed_list) - 12} em khác (xem file nhật ký hoặc trang Web).")
+                        if unproc_list:
+                            warn_lines.append("\n--- Danh sách CHƯA được gửi tới ---")
+                            for up in unproc_list[:12]:
+                                warn_lines.append(f"• {up.get('name', '')} ({up.get('phone', '')})")
+                            if len(unproc_list) > 12:
+                                warn_lines.append(f"... và {len(unproc_list) - 12} em khác.")
+                        messagebox.showwarning("Chưa gửi hết danh sách phiếu thu", "\n".join(warn_lines))
                     self._render_students_list()
                 elif kind == "update_found":
                     self.available_update = p

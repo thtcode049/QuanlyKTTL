@@ -1,5 +1,5 @@
 {
-  "version": "2.2.3",
+  "version": "2.2.4",
   "downloadUrl": "/downloads/Zalo_Bulk_Sender.exe",
-  "notes": "Tự động báo lỗi về hệ thống Web khi gửi thất bại (tài khoản Zalo chặn tìm kiếm/không tìm thấy SĐT) để HLV gửi thủ công, và tự động lọc bỏ học viên đã đóng học phí."
+  "notes": "Hỗ trợ mẫu phiếu thu & lời chào riêng giữa lớp cơ sở CLB KTTL và lớp riêng HLV; xác minh chặt chẽ ảnh đã gửi thành công trên Zalo và cảnh báo rõ danh sách chưa gửi/gửi lỗi, không bao giờ báo hoàn tất sớm khi chưa gửi hết."
 }

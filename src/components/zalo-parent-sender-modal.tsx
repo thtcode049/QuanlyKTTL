@@ -62,7 +62,13 @@ export interface StudentParentInvoiceItem {
   bankName: string;
   bankAccount: string;
   accountHolder: string;
+  isPrivateClass?: boolean;
+  templateType?: "CLUB" | "PRIVATE";
+  customOrganizationName?: string;
   customTitle?: string;
+  customIntro?: string;
+  customFooterNote?: string;
+  customGreeting?: string;
   classList?: InvoiceClassItem[];
 }
 
@@ -400,7 +406,13 @@ export default function ZaloParentSenderModal({
           bankName: st.bankName,
           bankAccount: st.bankAccount,
           accountHolder: st.accountHolder,
+          isPrivateClass: st.isPrivateClass,
+          templateType: st.templateType,
+          customOrganizationName: st.customOrganizationName,
           customTitle: st.customTitle,
+          customIntro: st.customIntro,
+          customFooterNote: st.customFooterNote,
+          customGreeting: st.customGreeting,
           ...(activeClasses.length > 0 ? { classList: activeClasses } : {}),
         };
       }),
@@ -528,7 +540,13 @@ export default function ZaloParentSenderModal({
     accountHolder: st.accountHolder,
     transferContent: st.transferContent,
     vietQrUrl: st.vietQrUrl,
+    isPrivateClass: st.isPrivateClass,
+    templateType: st.templateType,
+    customOrganizationName: st.customOrganizationName,
     customTitle: st.customTitle,
+    customIntro: st.customIntro,
+    customFooterNote: st.customFooterNote,
+    customGreeting: st.customGreeting,
     classList: st.classList,
   });
 
@@ -1352,11 +1370,13 @@ export default function ZaloParentSenderModal({
 
                     {/* Title */}
                     <h4 className="mt-1.5 text-xs font-bold text-slate-900 leading-tight">
-                      [KTTL] THÔNG BÁO HỌC PHÍ THÁNG {previewStudent.month}/{previewStudent.year}
+                      {previewStudent.customTitle ||
+                        `[KTTL] THÔNG BÁO HỌC PHÍ THÁNG ${previewStudent.month}/${previewStudent.year}`}
                     </h4>
 
                     <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600">
-                      Kính gửi phụ huynh em <strong>{previewStudent.studentName}</strong>, CLB Cờ vua Kiện Tướng Tương Lai xin gửi bảng tổng kết học phí tháng {previewStudent.month}/{previewStudent.year}.
+                      {previewStudent.customIntro ||
+                        `Kính gửi phụ huynh em ${previewStudent.studentName}, CLB Cờ vua Kiện Tướng Tương Lai xin gửi bảng tổng kết học phí tháng ${previewStudent.month}/${previewStudent.year}.`}
                     </p>
 
                     {/* Details Table */}

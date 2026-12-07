@@ -1,7 +1,41 @@
 import { NextRequest, NextResponse } from "next/server";
-import { dataStore, isPaidPresentRecord, getPreviousMonthYear } from "@/lib/data-store";
-import { generateVietQrUrl, formatTuitionTransferContent } from "@/lib/vietqr";
+import { dataStore, isPaidPresentRecord, isPrivateClass, getPreviousMonthYear, ReceiptTemplateType } from "@/lib/data-store";
+import { generateVietQrUrl, formatTuitionTransferContent, formatCurrencyVND } from "@/lib/vietqr";
 import prisma from "@/lib/prisma";
+
+function resolveServerReceiptFields(params: {
+  isPrivate: boolean;
+  studentName: string;
+  studentCode: string;
+  className: string;
+  month: number;
+  year: number;
+  presentCount: number;
+  totalAmount: number;
+  transferContent: string;
+}) {
+  const templateType: ReceiptTemplateType = params.isPrivate ? "PRIVATE" : "CLUB";
+  const tpl = dataStore.getReceiptTemplate(templateType);
+  const fill = (raw: string) =>
+    raw
+      .replace(/\{studentName\}/g, params.studentName || "")
+      .replace(/\{studentCode\}/g, params.studentCode || "")
+      .replace(/\{className\}/g, params.className || "")
+      .replace(/\{month\}/g, String(params.month))
+      .replace(/\{year\}/g, String(params.year))
+      .replace(/\{presentCount\}/g, String(params.presentCount))
+      .replace(/\{totalAmount\}/g, formatCurrencyVND(params.totalAmount))
+      .replace(/\{transferContent\}/g, params.transferContent || "");
+  return {
+    isPrivateClass: params.isPrivate,
+    templateType,
+    customOrganizationName: fill(tpl.organizationName),
+    customTitle: fill(tpl.titleTemplate),
+    customIntro: fill(tpl.bodyTemplate),
+    customFooterNote: fill(tpl.footerNote),
+    customGreeting: fill(tpl.greetingTemplate),
+  };
+}
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -162,8 +196,26 @@ export async function GET(req: NextRequest) {
                       amount: st.totalAmount,
                       description: transferContent,
                     });
+              const isPriv =
+                st.classList.length > 0 &&
+                st.classList.every((c: any) => {
+                  const cl = dataStore.classes.find((x) => x.id === c.classId || x.name === c.className);
+                  return isPrivateClass(cl);
+                });
+              const tplFields = resolveServerReceiptFields({
+                isPrivate: isPriv,
+                studentName: st.studentName,
+                studentCode: st.studentCode,
+                className: st.className,
+                month,
+                year,
+                presentCount: st.presentCount,
+                totalAmount: st.totalAmount,
+                transferContent,
+              });
               return {
                 ...st,
+                ...tplFields,
                 transferContent,
                 vietQrUrl,
                 bankName: coachBank.bankName,
@@ -207,6 +259,17 @@ export async function GET(req: NextRequest) {
                     });
 
               const cleanPhone = (student?.parentPhone || "").replace(/[^0-9]/g, "");
+              const tplFields = resolveServerReceiptFields({
+                isPrivate: isPrivateClass(targetClass),
+                studentName: student?.fullName || "",
+                studentCode: student?.code || "",
+                className: targetClass?.name || "",
+                month,
+                year,
+                presentCount: inv.presentCount,
+                totalAmount: inv.totalAmount,
+                transferContent,
+              });
 
               return {
                 invoiceId: inv.id,
@@ -225,6 +288,7 @@ export async function GET(req: NextRequest) {
                 feePerSession: inv.feePerSession,
                 totalAmount: inv.totalAmount,
                 status: inv.status,
+                ...tplFields,
                 transferContent,
                 vietQrUrl,
                 bankName: coachBank.bankName,

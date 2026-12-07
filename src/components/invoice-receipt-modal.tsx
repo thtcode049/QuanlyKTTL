@@ -22,7 +22,12 @@ import {
   downloadInvoiceCardPng,
   copyInvoiceCardToClipboard,
   resolveInvoiceTitle,
+  resolveInvoiceIntro,
+  resolveInvoiceOrganization,
+  resolveInvoiceFooterNote,
+  resolveReceiptTemplateType,
 } from "@/lib/invoice-card-generator";
+import { ReceiptTemplateType } from "@/lib/data-store";
 import { formatCurrencyVND, generateVietQrUrl, generateVietQrDataUrl } from "@/lib/vietqr";
 
 interface InvoiceReceiptModalProps {
@@ -42,12 +47,35 @@ export default function InvoiceReceiptModal({
   const [copyImageSuccess, setCopyImageSuccess] = useState(false);
   const [isCopyingImage, setIsCopyingImage] = useState(false);
   const [localQrSrc, setLocalQrSrc] = useState<string>("");
+  const [selectedTemplateType, setSelectedTemplateType] = useState<ReceiptTemplateType>("CLUB");
+  const [organizationInput, setOrganizationInput] = useState<string>("");
   const [titleInput, setTitleInput] = useState<string>("");
+  const [introInput, setIntroInput] = useState<string>("");
+  const [footerNoteInput, setFooterNoteInput] = useState<string>("");
   const [isEditingTitle, setIsEditingTitle] = useState(false);
+
+  const applyTemplateToInputs = (baseData: InvoiceCardData, tplType: ReceiptTemplateType, preserveCustom = false) => {
+    const cleanData: InvoiceCardData = preserveCustom
+      ? { ...baseData, templateType: tplType }
+      : {
+          ...baseData,
+          templateType: tplType,
+          customOrganizationName: undefined,
+          customTitle: undefined,
+          customIntro: undefined,
+          customFooterNote: undefined,
+        };
+    setSelectedTemplateType(tplType);
+    setOrganizationInput(resolveInvoiceOrganization(cleanData));
+    setTitleInput(resolveInvoiceTitle(cleanData));
+    setIntroInput(resolveInvoiceIntro(cleanData));
+    setFooterNoteInput(resolveInvoiceFooterNote(cleanData));
+  };
 
   useEffect(() => {
     if (!data) return;
-    setTitleInput(resolveInvoiceTitle(data));
+    const initialType = resolveReceiptTemplateType(data);
+    applyTemplateToInputs(data, initialType, true);
     if (data.vietQrUrl) {
       setLocalQrSrc(data.vietQrUrl);
       return;
@@ -69,7 +97,11 @@ export default function InvoiceReceiptModal({
 
   const getEffectiveData = (): InvoiceCardData => ({
     ...data,
+    templateType: selectedTemplateType,
+    customOrganizationName: organizationInput.trim() || undefined,
     customTitle: titleInput.trim() || undefined,
+    customIntro: introInput.trim() || undefined,
+    customFooterNote: footerNoteInput.trim() || undefined,
   });
 
   const handleCopyText = (text: string, field: string) => {
@@ -140,7 +172,7 @@ export default function InvoiceReceiptModal({
           onClick={(e) => e.stopPropagation()}
         >
           {/* Header Modal Bar */}
-          <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 bg-slate-50/80">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-b border-slate-100 bg-slate-50/80">
             <div className="flex items-center gap-2">
               <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-100 text-brand-primary">
                 <QrCode className="h-4 w-4" />
@@ -155,13 +187,43 @@ export default function InvoiceReceiptModal({
               </div>
             </div>
 
-            <button
-              onClick={onClose}
-              className="text-slate-400 hover:text-slate-700 hover:bg-slate-100 p-1.5 rounded-lg transition-colors"
-              title="Đóng"
-            >
-              <X className="h-5 w-5" />
-            </button>
+            <div className="flex items-center gap-2">
+              {/* Chọn nhanh mẫu phiếu thu CLB KTTL / Lớp riêng HLV */}
+              <div className="flex items-center gap-1 rounded-lg bg-slate-200/70 p-0.5 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => applyTemplateToInputs(data, "CLUB", false)}
+                  className={`rounded-md px-2.5 py-1 transition-all cursor-pointer ${
+                    selectedTemplateType === "CLUB"
+                      ? "bg-brand-primary text-white shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                  title="Áp dụng mẫu phiếu thu Cơ sở CLB KTTL"
+                >
+                  🏢 Mẫu KTTL
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyTemplateToInputs(data, "PRIVATE", false)}
+                  className={`rounded-md px-2.5 py-1 transition-all cursor-pointer ${
+                    selectedTemplateType === "PRIVATE"
+                      ? "bg-amber-600 text-white shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                  title="Áp dụng mẫu phiếu thu Lớp riêng của HLV"
+                >
+                  🔒 Mẫu Lớp Riêng
+                </button>
+              </div>
+
+              <button
+                onClick={onClose}
+                className="text-slate-400 hover:text-slate-700 hover:bg-slate-100 p-1.5 rounded-lg transition-colors"
+                title="Đóng"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
           </div>
 
           {/* Vùng Nội Dung Phiếu Thu (Có thể cuộn và hỗ trợ In trực tiếp) */}
@@ -172,52 +234,77 @@ export default function InvoiceReceiptModal({
             >
               {/* Header Phiếu Thu */}
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b border-slate-100 pb-4">
-                <div>
+                <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-600 text-white font-black text-sm">
+                    <span
+                      className={`flex h-7 w-7 items-center justify-center rounded-full text-white font-black text-sm shrink-0 ${
+                        selectedTemplateType === "PRIVATE" ? "bg-amber-600" : "bg-emerald-600"
+                      }`}
+                    >
                       ♔
                     </span>
                     <h2 className="text-sm font-extrabold text-slate-800 tracking-tight uppercase">
-                      CLB Cờ Vua Kiện Tướng Tương Lai (KTTL)
+                      {organizationInput || "CLB Cờ Vua Kiện Tướng Tương Lai (KTTL)"}
                     </h2>
                   </div>
 
-                  {/* Dòng tiêu đề cho phép HLV sửa linh hoạt */}
+                  {/* Dòng tiêu đề & lời mở đầu cho phép HLV sửa linh hoạt */}
                   <div className="mt-2">
                     {isEditingTitle ? (
-                      <div className="flex items-center gap-2">
+                      <div className="space-y-2">
+                        <input
+                          type="text"
+                          value={organizationInput}
+                          onChange={(e) => setOrganizationInput(e.target.value)}
+                          className="text-xs font-bold text-slate-800 border border-slate-300 rounded-lg px-2.5 py-1.5 w-full focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
+                          placeholder="Tên đơn vị / Lớp..."
+                        />
                         <input
                           type="text"
                           value={titleInput}
                           onChange={(e) => setTitleInput(e.target.value)}
-                          className="text-lg sm:text-xl font-black text-slate-900 border border-emerald-400 rounded-lg px-2.5 py-1 w-full focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
+                          className="text-base sm:text-lg font-black text-slate-900 border border-emerald-400 rounded-lg px-2.5 py-1 w-full focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
                           placeholder="Nhập tiêu đề thông báo học phí..."
                           autoFocus
                         />
-                        <button
-                          type="button"
-                          onClick={() => setIsEditingTitle(false)}
-                          className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 transition-colors shrink-0"
-                        >
-                          Lưu
-                        </button>
+                        <textarea
+                          rows={2}
+                          value={introInput}
+                          onChange={(e) => setIntroInput(e.target.value)}
+                          className="text-xs text-slate-700 border border-slate-300 rounded-lg px-2.5 py-1.5 w-full focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
+                          placeholder="Lời mở đầu thông báo học phí..."
+                        />
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => setIsEditingTitle(false)}
+                            className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 transition-colors shrink-0"
+                          >
+                            Lưu nội dung
+                          </button>
+                        </div>
                       </div>
                     ) : (
-                      <div className="flex items-center gap-2">
-                        <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-                          {titleInput || `[KTTL] THÔNG BÁO HỌC PHÍ THÁNG ${data.month}/${data.year}`}
-                        </h1>
-                        <button
-                          type="button"
-                          onClick={() => setIsEditingTitle(true)}
-                          className="text-slate-400 hover:text-emerald-700 p-1 rounded-md hover:bg-slate-100 transition-colors no-print"
-                          title="Bấm để chỉnh sửa dòng tiêu đề này"
-                        >
-                          <Edit3 className="h-4 w-4" />
-                        </button>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+                            {titleInput || `THÔNG BÁO HỌC PHÍ THÁNG ${data.month}/${data.year}`}
+                          </h1>
+                          <button
+                            type="button"
+                            onClick={() => setIsEditingTitle(true)}
+                            className="text-slate-400 hover:text-emerald-700 p-1 rounded-md hover:bg-slate-100 transition-colors no-print"
+                            title="Bấm để chỉnh sửa nội dung tiêu đề & lời mở đầu"
+                          >
+                            <Edit3 className="h-4 w-4" />
+                          </button>
+                        </div>
+                        {introInput && (
+                          <p className="text-xs text-slate-600 mt-1 leading-relaxed">{introInput}</p>
+                        )}
                       </div>
                     )}
-                    <p className="text-xs font-semibold text-emerald-700 mt-0.5">
+                    <p className="text-xs font-semibold text-emerald-700 mt-1">
                       HỌC PHÍ THÁNG {data.month}/{data.year}
                     </p>
                   </div>
@@ -458,6 +545,11 @@ export default function InvoiceReceiptModal({
               <div className="pt-2 text-center text-xs text-slate-400 border-t border-slate-100">
                 CLB Cờ vua Kiện Tướng Tương Lai trân trọng cảm ơn sự đồng hành của Quý phụ huynh!
               </div>
+              {footerNoteInput && (
+                <p className="text-[11px] italic text-slate-500 text-center border-t border-slate-100 pt-3">
+                  {footerNoteInput}
+                </p>
+              )}
             </div>
           </div>
 

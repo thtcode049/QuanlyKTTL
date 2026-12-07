@@ -365,10 +365,23 @@ export interface BankConfig {
   useCustomQr?: boolean; // Tùy chọn ưu tiên ảnh QR tải lên
 }
 
-export interface ZaloConfig {
+export type ReceiptTemplateType = 'CLUB' | 'PRIVATE';
+
+export interface ReceiptTemplateConfig {
+  organizationName: string;
+  greetingTemplate: string;
   titleTemplate: string;
   bodyTemplate: string;
   footerNote: string;
+}
+
+export interface ZaloConfig {
+  organizationName?: string;
+  greetingTemplate?: string;
+  titleTemplate: string;
+  bodyTemplate: string;
+  footerNote: string;
+  privateTemplate?: ReceiptTemplateConfig;
   appId?: string;
   secretKey?: string;
   oaId?: string;
@@ -562,10 +575,35 @@ export const initialBankConfig: BankConfig = {
   qrTemplate: "compact2",
 };
 
-export const initialZaloConfig: ZaloConfig = {
+export const DEFAULT_CLUB_RECEIPT_TEMPLATE: ReceiptTemplateConfig = {
+  organizationName: "CLB Cờ Vua Kiện Tướng Tương Lai (KTTL)",
+  greetingTemplate:
+    "CLB Cờ vua Kiện Tướng Tương Lai gửi Quý phụ huynh Thẻ Báo Học Phí tháng {month}/{year} của em {studentName} ({studentCode}).",
   titleTemplate: "[KTTL] THÔNG BÁO HỌC PHÍ THÁNG {month}/{year}",
-  bodyTemplate: "Kính gửi phụ huynh em {studentName}, CLB Cờ vua Kiện Tướng Tương Lai xin gửi bảng tổng kết học phí tháng {month}/{year}.",
-  footerNote: "Lưu ý: Quý phụ huynh vui lòng thanh toán đúng cú pháp để hệ thống đối soát tự động. Mọi thắc mắc xin liên hệ Hotline CLB: 0904.555.666.",
+  bodyTemplate:
+    "Kính gửi phụ huynh em {studentName}, CLB Cờ vua Kiện Tướng Tương Lai xin gửi bảng tổng kết học phí tháng {month}/{year}.",
+  footerNote:
+    "Lưu ý: Quý phụ huynh vui lòng thanh toán đúng cú pháp để hệ thống đối soát tự động. Mọi thắc mắc xin liên hệ Hotline CLB: 0904.555.666.",
+};
+
+export const DEFAULT_PRIVATE_RECEIPT_TEMPLATE: ReceiptTemplateConfig = {
+  organizationName: "Lớp Cờ Vua Kèm Riêng HLV",
+  greetingTemplate:
+    "Gửi Quý phụ huynh Thẻ Báo Học Phí tháng {month}/{year} của em {studentName} ({studentCode}).",
+  titleTemplate: "THÔNG BÁO HỌC PHÍ THÁNG {month}/{year}",
+  bodyTemplate:
+    "Kính gửi phụ huynh em {studentName}, thầy/cô xin gửi bảng tổng kết học phí tháng {month}/{year}.",
+  footerNote:
+    "Quý phụ huynh vui lòng kiểm tra số buổi học và chuyển khoản theo thông tin trên phiếu. Xin chân thành cảm ơn!",
+};
+
+export const initialZaloConfig: ZaloConfig = {
+  organizationName: DEFAULT_CLUB_RECEIPT_TEMPLATE.organizationName,
+  greetingTemplate: DEFAULT_CLUB_RECEIPT_TEMPLATE.greetingTemplate,
+  titleTemplate: DEFAULT_CLUB_RECEIPT_TEMPLATE.titleTemplate,
+  bodyTemplate: DEFAULT_CLUB_RECEIPT_TEMPLATE.bodyTemplate,
+  footerNote: DEFAULT_CLUB_RECEIPT_TEMPLATE.footerNote,
+  privateTemplate: { ...DEFAULT_PRIVATE_RECEIPT_TEMPLATE },
 };
 
 export const initialTasks: TaskData[] = [];
@@ -2354,9 +2392,37 @@ class InMemoryDataStore {
     return this.coachBankConfigs[coachId];
   }
 
-  // Cập nhật mẫu tin nhắn Zalo gửi phụ huynh
+  // Lấy mẫu phiếu thu & tin nhắn Zalo theo loại lớp (Lớp cơ sở CLB KTTL hoặc Lớp riêng của HLV)
+  public getReceiptTemplate(type: ReceiptTemplateType = "CLUB"): ReceiptTemplateConfig {
+    if (type === "PRIVATE") {
+      const priv = this.zaloConfig.privateTemplate;
+      return {
+        organizationName: priv?.organizationName || DEFAULT_PRIVATE_RECEIPT_TEMPLATE.organizationName,
+        greetingTemplate: priv?.greetingTemplate || DEFAULT_PRIVATE_RECEIPT_TEMPLATE.greetingTemplate,
+        titleTemplate: priv?.titleTemplate || DEFAULT_PRIVATE_RECEIPT_TEMPLATE.titleTemplate,
+        bodyTemplate: priv?.bodyTemplate || DEFAULT_PRIVATE_RECEIPT_TEMPLATE.bodyTemplate,
+        footerNote: priv?.footerNote || DEFAULT_PRIVATE_RECEIPT_TEMPLATE.footerNote,
+      };
+    }
+    return {
+      organizationName: this.zaloConfig.organizationName || DEFAULT_CLUB_RECEIPT_TEMPLATE.organizationName,
+      greetingTemplate: this.zaloConfig.greetingTemplate || DEFAULT_CLUB_RECEIPT_TEMPLATE.greetingTemplate,
+      titleTemplate: this.zaloConfig.titleTemplate || DEFAULT_CLUB_RECEIPT_TEMPLATE.titleTemplate,
+      bodyTemplate: this.zaloConfig.bodyTemplate || DEFAULT_CLUB_RECEIPT_TEMPLATE.bodyTemplate,
+      footerNote: this.zaloConfig.footerNote || DEFAULT_CLUB_RECEIPT_TEMPLATE.footerNote,
+    };
+  }
+
+  // Cập nhật mẫu tin nhắn Zalo & mẫu phiếu thu gửi phụ huynh
   public updateZaloConfig(data: Partial<ZaloConfig>) {
-    Object.assign(this.zaloConfig, data);
+    if (data.privateTemplate) {
+      this.zaloConfig.privateTemplate = {
+        ...this.getReceiptTemplate("PRIVATE"),
+        ...data.privateTemplate,
+      };
+    }
+    const { privateTemplate: _ignored, ...rest } = data;
+    Object.assign(this.zaloConfig, rest);
     this.saveToLocalStorage();
     return this.zaloConfig;
   }

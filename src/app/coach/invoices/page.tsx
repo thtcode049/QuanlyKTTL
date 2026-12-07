@@ -39,9 +39,11 @@ import {
   resolveCanonicalCoachId,
   getCoachClasses,
   getClassBranchName,
+  isPrivateClass,
   isPaidPresentRecord,
   getPreviousMonthYear,
   getSelectableYears,
+  ReceiptTemplateType,
 } from "@/lib/data-store";
 import { formatCurrencyVND, generateVietQrUrl, formatTuitionTransferContent } from "@/lib/vietqr";
 import { exportInvoicesToExcel, InvoiceExportRow } from "@/lib/excel";
@@ -54,6 +56,11 @@ import {
   copyInvoiceCardToClipboard,
   InvoiceCardData,
   InvoiceClassItem,
+  resolveInvoiceOrganization,
+  resolveInvoiceTitle,
+  resolveInvoiceIntro,
+  resolveInvoiceFooterNote,
+  resolveInvoiceGreeting,
 } from "@/lib/invoice-card-generator";
 
 export interface AggregatedStudentInvoice {
@@ -188,6 +195,14 @@ function InvoicesContent() {
     setReceiptModalOpen(true);
   };
 
+  // Chế độ mẫu phiếu thu: Tự động theo loại lớp (Cơ sở KTTL / Lớp riêng HLV), hoặc ép chọn 1 mẫu
+  const [receiptTemplateMode, setReceiptTemplateMode] = useState<"AUTO" | ReceiptTemplateType>("AUTO");
+
+  const resolveEffectiveTemplateType = (isPriv: boolean): ReceiptTemplateType => {
+    if (receiptTemplateMode === "AUTO") return isPriv ? "PRIVATE" : "CLUB";
+    return receiptTemplateMode;
+  };
+
   // Modal HLV Gửi Thẻ Học Phí Bằng Tool Zalo EXE
   const [zaloParentModalOpen, setZaloParentModalOpen] = useState(false);
   const [selectedStudentForParentModal, setSelectedStudentForParentModal] = useState<string | undefined>(undefined);
@@ -284,7 +299,13 @@ function InvoicesContent() {
               description: transferContent,
             });
 
-      return {
+      const allPrivate = studentInvsInMonth.every((i) => {
+        const cls = classes.find((c) => c.id === i.classId) || dataStore.classes.find((c) => c.id === i.classId);
+        return isPrivateClass(cls);
+      });
+      const tplType = resolveEffectiveTemplateType(allPrivate);
+
+      const consolidatedCard: InvoiceCardData = {
         studentCode: student.code,
         studentName: student.fullName,
         className: displayClassName,
@@ -304,6 +325,16 @@ function InvoicesContent() {
         transferContent,
         vietQrUrl,
         classList,
+        isPrivateClass: allPrivate,
+        templateType: tplType,
+      };
+      return {
+        ...consolidatedCard,
+        customOrganizationName: resolveInvoiceOrganization(consolidatedCard),
+        customTitle: resolveInvoiceTitle(consolidatedCard),
+        customIntro: resolveInvoiceIntro(consolidatedCard),
+        customFooterNote: resolveInvoiceFooterNote(consolidatedCard),
+        customGreeting: resolveInvoiceGreeting(consolidatedCard),
       };
     }
 
@@ -320,7 +351,9 @@ function InvoicesContent() {
             description: transferContent,
           });
 
-    return {
+    const isPrivSingle = isPrivateClass(targetClass);
+    const singleTplType = resolveEffectiveTemplateType(isPrivSingle);
+    const singleCard: InvoiceCardData = {
       studentCode: student.code,
       studentName: student.fullName,
       className: targetClass?.name || "",
@@ -339,6 +372,16 @@ function InvoicesContent() {
       accountHolder: bank.accountHolder,
       transferContent,
       vietQrUrl,
+      isPrivateClass: isPrivSingle,
+      templateType: singleTplType,
+    };
+    return {
+      ...singleCard,
+      customOrganizationName: resolveInvoiceOrganization(singleCard),
+      customTitle: resolveInvoiceTitle(singleCard),
+      customIntro: resolveInvoiceIntro(singleCard),
+      customFooterNote: resolveInvoiceFooterNote(singleCard),
+      customGreeting: resolveInvoiceGreeting(singleCard),
     };
   };
 
@@ -361,8 +404,13 @@ function InvoicesContent() {
     const totalTuition = studentInvs.reduce((s, i) => s + (i.tuitionAmount ?? (i.presentCount * i.feePerSession)), 0);
     const totalSurcharges = studentInvs.reduce((s, i) => s + (i.surchargeAmount || 0), 0);
     const allSurcharges = studentInvs.flatMap((i) => i.surcharges || []);
+    const allPrivate = (activeClassItems.length > 0 ? activeClassItems : agg.classItems).every((c) => {
+      const cls = classes.find((x) => x.id === c.classId) || dataStore.classes.find((x) => x.id === c.classId);
+      return isPrivateClass(cls);
+    });
+    const aggTplType = resolveEffectiveTemplateType(allPrivate);
 
-    return {
+    const aggCard: InvoiceCardData = {
       studentCode: agg.studentCode,
       studentName: agg.studentName,
       className:
@@ -404,6 +452,16 @@ function InvoicesContent() {
         feePerSession: c.feePerSession,
         totalAmount: c.totalAmount,
       })),
+      isPrivateClass: allPrivate,
+      templateType: aggTplType,
+    };
+    return {
+      ...aggCard,
+      customOrganizationName: resolveInvoiceOrganization(aggCard),
+      customTitle: resolveInvoiceTitle(aggCard),
+      customIntro: resolveInvoiceIntro(aggCard),
+      customFooterNote: resolveInvoiceFooterNote(aggCard),
+      customGreeting: resolveInvoiceGreeting(aggCard),
     };
   };
 
@@ -1261,6 +1319,68 @@ function InvoicesContent() {
               </option>
             ))}
           </select>
+        </div>
+      </div>
+
+      {/* Bộ chọn Mẫu Phiếu Thu: Tự động theo loại lớp (Cơ sở KTTL / Lớp riêng HLV) hoặc chọn riêng */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded bg-white border border-slate-200/80 p-2.5 sm:px-3.5 text-xs shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+        <div className="flex items-center gap-2">
+          <ReceiptText className="h-4 w-4 text-brand-primary shrink-0" />
+          <div>
+            <span className="text-slate-900 font-semibold">Mẫu phiếu thu & lời nhắn:</span>{" "}
+            <span className="text-slate-500 text-[11.5px]">
+              {receiptTemplateMode === "AUTO"
+                ? "Tự động dùng Mẫu CLB KTTL cho lớp cơ sở và Mẫu Lớp Riêng cho lớp kèm riêng HLV."
+                : receiptTemplateMode === "CLUB"
+                ? "Đang áp dụng Mẫu Cơ Sở CLB KTTL cho tất cả phiếu thu."
+                : "Đang áp dụng Mẫu Lớp Riêng Của HLV cho tất cả phiếu thu."}
+            </span>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 self-start sm:self-center">
+          <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded border border-slate-200">
+            <button
+              type="button"
+              onClick={() => setReceiptTemplateMode("AUTO")}
+              className={`px-2 py-1 rounded font-semibold text-[11px] transition-colors cursor-pointer ${
+                receiptTemplateMode === "AUTO"
+                  ? "bg-slate-900 text-white"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Tự động
+            </button>
+            <button
+              type="button"
+              onClick={() => setReceiptTemplateMode("CLUB")}
+              className={`px-2 py-1 rounded font-semibold text-[11px] transition-colors cursor-pointer ${
+                receiptTemplateMode === "CLUB"
+                  ? "bg-brand-primary text-white"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              🏢 Mẫu KTTL
+            </button>
+            <button
+              type="button"
+              onClick={() => setReceiptTemplateMode("PRIVATE")}
+              className={`px-2 py-1 rounded font-semibold text-[11px] transition-colors cursor-pointer ${
+                receiptTemplateMode === "PRIVATE"
+                  ? "bg-amber-600 text-white"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              🔒 Mẫu Lớp Riêng
+            </button>
+          </div>
+          <Link
+            href="/coach/settings"
+            className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-brand-primary hover:bg-emerald-50 transition-colors"
+            title="Sửa nội dung chi tiết 2 mẫu phiếu thu trong Cài đặt"
+          >
+            <Settings className="h-3 w-3" />
+            <span>Sửa mẫu</span>
+          </Link>
         </div>
       </div>
 
@@ -2617,56 +2737,45 @@ function InvoicesContent() {
             ? aggregatedInvoices
                 .filter((agg) => agg.status !== "PAID")
                 .map((agg) => {
-                const activeClassItems = agg.classItems.filter((c) => c.presentCount > 0);
-                const primaryClass = activeClassItems[0] || agg.classItems[0];
-                const classNames = activeClassItems.map((c) => c.className).join(", ");
-                const studentInvs = dataStore.invoices.filter(
-                  (i) => i.studentId === agg.studentId && i.month === selectedMonth && i.year === selectedYear
-                );
-                const totalTuition = studentInvs.reduce((s, i) => s + (i.tuitionAmount ?? (i.presentCount * i.feePerSession)), 0);
-                const totalSurcharges = studentInvs.reduce((s, i) => s + (i.surchargeAmount || 0), 0);
-                const allSurcharges = studentInvs.flatMap((i) => i.surcharges || []);
-                return {
-                  invoiceId: agg.invoiceIds[0] || "",
-                  studentId: agg.studentId,
-                  studentCode: agg.studentCode,
-                  studentName: agg.studentName,
-                  parentName: agg.student?.parentName || "",
-                  parentPhone: agg.parentPhone,
-                  cleanParentPhone: agg.parentPhone.replace(/[^0-9]/g, ""),
-                  className:
-                    activeClassItems.length <= 1
-                      ? primaryClass?.className || "Lớp học"
-                      : `Tổng hợp ${activeClassItems.length} lớp (${classNames})`,
-                  branchName: primaryClass?.branchName || "",
-                  month: selectedMonth,
-                  year: selectedYear,
-                  presentCount: agg.totalPresentCount,
-                  presentDates: activeClassItems.flatMap((c) => c.presentDates),
-                  feePerSession: activeClassItems.length <= 1 ? primaryClass?.feePerSession || 0 : 0,
-                  tuitionAmount: totalTuition,
-                  surchargeAmount: totalSurcharges,
-                  surcharges: allSurcharges,
-                  totalAmount: agg.totalAmount,
-                  status: agg.status,
-                  zaloSentAt: agg.zaloSentAt,
-                  zaloFailedAt: agg.zaloFailedAt,
-                  zaloFailReason: agg.zaloFailReason,
-                  transferContent: agg.transferContent,
-                  vietQrUrl: agg.vietQrUrl,
-                  bankName: dataStore.bankConfig.bankName,
-                  bankAccount: dataStore.bankConfig.bankAccount,
-                  accountHolder: dataStore.bankConfig.accountHolder,
-                  classList: activeClassItems.map((c) => ({
-                    className: c.className,
-                    branchName: c.branchName,
-                    presentCount: c.presentCount,
-                    presentDates: c.presentDates,
-                    feePerSession: c.feePerSession,
-                    totalAmount: c.totalAmount,
-                  })),
-                };
-              })
+                  const cardData = buildAggregatedInvoiceCardData(agg);
+                  return {
+                    invoiceId: agg.invoiceIds[0] || "",
+                    studentId: agg.studentId,
+                    studentCode: agg.studentCode,
+                    studentName: agg.studentName,
+                    parentName: agg.student?.parentName || "",
+                    parentPhone: agg.parentPhone,
+                    cleanParentPhone: agg.parentPhone.replace(/[^0-9]/g, ""),
+                    className: cardData.className,
+                    branchName: cardData.branchName,
+                    month: selectedMonth,
+                    year: selectedYear,
+                    presentCount: cardData.presentCount,
+                    presentDates: cardData.presentDates,
+                    feePerSession: cardData.feePerSession,
+                    tuitionAmount: cardData.tuitionAmount,
+                    surchargeAmount: cardData.surchargeAmount,
+                    surcharges: cardData.surcharges,
+                    totalAmount: cardData.totalAmount,
+                    status: agg.status,
+                    zaloSentAt: agg.zaloSentAt,
+                    zaloFailedAt: agg.zaloFailedAt,
+                    zaloFailReason: agg.zaloFailReason,
+                    transferContent: cardData.transferContent,
+                    vietQrUrl: cardData.vietQrUrl,
+                    bankName: cardData.bankName,
+                    bankAccount: cardData.bankAccount,
+                    accountHolder: cardData.accountHolder,
+                    isPrivateClass: cardData.isPrivateClass,
+                    templateType: cardData.templateType,
+                    customOrganizationName: cardData.customOrganizationName,
+                    customTitle: cardData.customTitle,
+                    customIntro: cardData.customIntro,
+                    customFooterNote: cardData.customFooterNote,
+                    customGreeting: cardData.customGreeting,
+                    classList: cardData.classList,
+                  };
+                })
             : invoices
                 .filter((inv) => inv.status !== "PAID" && (inv.presentCount > 0 || inv.totalAmount > 0))
                 .map((inv) => {
@@ -2703,7 +2812,13 @@ function InvoicesContent() {
                     bankName: cardData?.bankName || dataStore.bankConfig.bankName,
                     bankAccount: cardData?.bankAccount || dataStore.bankConfig.bankAccount,
                     accountHolder: cardData?.accountHolder || dataStore.bankConfig.accountHolder,
+                    isPrivateClass: cardData?.isPrivateClass,
+                    templateType: cardData?.templateType,
+                    customOrganizationName: cardData?.customOrganizationName,
                     customTitle: cardData?.customTitle,
+                    customIntro: cardData?.customIntro,
+                    customFooterNote: cardData?.customFooterNote,
+                    customGreeting: cardData?.customGreeting,
                     classList: cardData?.classList,
                   };
                 })

@@ -20,7 +20,13 @@ import {
   FileSpreadsheet,
   ArrowRight,
 } from "lucide-react";
-import { dataStore } from "@/lib/data-store";
+import {
+  dataStore,
+  DEFAULT_CLUB_RECEIPT_TEMPLATE,
+  DEFAULT_PRIVATE_RECEIPT_TEMPLATE,
+  ReceiptTemplateConfig,
+  ReceiptTemplateType,
+} from "@/lib/data-store";
 import { generateVietQrUrl, SUPPORTED_BANKS, resolveBank, formatCurrencyVND, formatTuitionTransferContent } from "@/lib/vietqr";
 import confetti from "canvas-confetti";
 
@@ -40,14 +46,24 @@ export default function CoachSettingsPage() {
   const [customQrImage, setCustomQrImage] = useState<string>("");
   const [useCustomQr, setUseCustomQr] = useState<boolean>(false);
 
-  // Zalo template state (Không chứa Zalo OA)
-  const DEFAULT_GREETING_TEMPLATE =
-    "CLB Cờ vua Kiện Tướng Tương Lai gửi Quý phụ huynh Thẻ Báo Học Phí tháng {month}/{year} của em {studentName} ({studentCode}).";
+  // Mẫu phiếu thu & tin nhắn Zalo tách riêng: Lớp cơ sở CLB KTTL vs Lớp riêng HLV
+  const [activeTemplateTab, setActiveTemplateTab] = useState<ReceiptTemplateType>("CLUB");
   const [sendGreeting, setSendGreeting] = useState<boolean>(true);
-  const [greetingTemplate, setGreetingTemplate] = useState<string>(DEFAULT_GREETING_TEMPLATE);
-  const [titleTemplate, setTitleTemplate] = useState(dataStore.zaloConfig.titleTemplate);
-  const [bodyTemplate, setBodyTemplate] = useState(dataStore.zaloConfig.bodyTemplate);
-  const [footerNote, setFooterNote] = useState(dataStore.zaloConfig.footerNote);
+  const [clubTemplate, setClubTemplate] = useState<ReceiptTemplateConfig>(() =>
+    dataStore.getReceiptTemplate("CLUB")
+  );
+  const [privateTemplate, setPrivateTemplate] = useState<ReceiptTemplateConfig>(() =>
+    dataStore.getReceiptTemplate("PRIVATE")
+  );
+
+  const activeTemplate = activeTemplateTab === "PRIVATE" ? privateTemplate : clubTemplate;
+  const updateActiveTemplate = (patch: Partial<ReceiptTemplateConfig>) => {
+    if (activeTemplateTab === "PRIVATE") {
+      setPrivateTemplate((prev) => ({ ...prev, ...patch }));
+    } else {
+      setClubTemplate((prev) => ({ ...prev, ...patch }));
+    }
+  };
 
   const [savedSuccess, setSavedSuccess] = useState(false);
 
@@ -77,17 +93,19 @@ export default function CoachSettingsPage() {
     if (cfg.customQrImage) setCustomQrImage(cfg.customQrImage);
     if (cfg.useCustomQr !== undefined) setUseCustomQr(Boolean(cfg.useCustomQr));
 
+    const clubTpl = dataStore.getReceiptTemplate("CLUB");
+    const privTpl = dataStore.getReceiptTemplate("PRIVATE");
     try {
       const savedSendGreeting = localStorage.getItem("kttl_zalo_send_greeting");
       if (savedSendGreeting !== null) setSendGreeting(savedSendGreeting === "true");
       const savedGreetingTpl = localStorage.getItem("kttl_zalo_greeting_template");
-      if (savedGreetingTpl !== null) setGreetingTemplate(savedGreetingTpl);
+      if (savedGreetingTpl !== null && !dataStore.zaloConfig.greetingTemplate) {
+        clubTpl.greetingTemplate = savedGreetingTpl;
+      }
     } catch (e) {}
 
-    const zcfg = dataStore.zaloConfig;
-    if (zcfg.titleTemplate) setTitleTemplate(zcfg.titleTemplate);
-    if (zcfg.bodyTemplate) setBodyTemplate(zcfg.bodyTemplate);
-    if (zcfg.footerNote) setFooterNote(zcfg.footerNote);
+    setClubTemplate(clubTpl);
+    setPrivateTemplate(privTpl);
   }, []);
 
   const handleBankSelect = (selectedId: string) => {
@@ -117,19 +135,16 @@ export default function CoachSettingsPage() {
   };
 
   const handleResetZaloTemplate = () => {
-    setSendGreeting(true);
-    setGreetingTemplate(DEFAULT_GREETING_TEMPLATE);
-    setTitleTemplate("[KTTL] THÔNG BÁO HỌC PHÍ THÁNG {month}/{year}");
-    setBodyTemplate(
-      "Kính gửi phụ huynh em {studentName}, CLB Cờ vua Kiện Tướng Tương Lai xin gửi bảng tổng kết học phí tháng {month}/{year}."
-    );
-    setFooterNote(
-      "Lưu ý: Quý phụ huynh vui lòng thanh toán đúng cú pháp để hệ thống đối soát tự động. Mọi thắc mắc xin liên hệ Hotline CLB: 0904.555.666."
-    );
+    if (activeTemplateTab === "PRIVATE") {
+      setPrivateTemplate({ ...DEFAULT_PRIVATE_RECEIPT_TEMPLATE });
+    } else {
+      setSendGreeting(true);
+      setClubTemplate({ ...DEFAULT_CLUB_RECEIPT_TEMPLATE });
+    }
   };
 
   const handleInsertTag = (tag: string) => {
-    setBodyTemplate((prev) => `${prev} ${tag}`);
+    updateActiveTemplate({ bodyTemplate: `${activeTemplate.bodyTemplate} ${tag}` });
   };
 
   const handleSaveSettings = (e: React.FormEvent) => {
@@ -146,14 +161,26 @@ export default function CoachSettingsPage() {
     });
 
     dataStore.updateZaloConfig({
-      titleTemplate,
-      bodyTemplate,
-      footerNote,
+      organizationName: clubTemplate.organizationName.trim() || DEFAULT_CLUB_RECEIPT_TEMPLATE.organizationName,
+      greetingTemplate: clubTemplate.greetingTemplate.trim() || DEFAULT_CLUB_RECEIPT_TEMPLATE.greetingTemplate,
+      titleTemplate: clubTemplate.titleTemplate.trim() || DEFAULT_CLUB_RECEIPT_TEMPLATE.titleTemplate,
+      bodyTemplate: clubTemplate.bodyTemplate.trim() || DEFAULT_CLUB_RECEIPT_TEMPLATE.bodyTemplate,
+      footerNote: clubTemplate.footerNote.trim() || DEFAULT_CLUB_RECEIPT_TEMPLATE.footerNote,
+      privateTemplate: {
+        organizationName: privateTemplate.organizationName.trim() || DEFAULT_PRIVATE_RECEIPT_TEMPLATE.organizationName,
+        greetingTemplate: privateTemplate.greetingTemplate.trim() || DEFAULT_PRIVATE_RECEIPT_TEMPLATE.greetingTemplate,
+        titleTemplate: privateTemplate.titleTemplate.trim() || DEFAULT_PRIVATE_RECEIPT_TEMPLATE.titleTemplate,
+        bodyTemplate: privateTemplate.bodyTemplate.trim() || DEFAULT_PRIVATE_RECEIPT_TEMPLATE.bodyTemplate,
+        footerNote: privateTemplate.footerNote.trim() || DEFAULT_PRIVATE_RECEIPT_TEMPLATE.footerNote,
+      },
     });
 
     try {
       localStorage.setItem("kttl_zalo_send_greeting", String(sendGreeting));
-      localStorage.setItem("kttl_zalo_greeting_template", greetingTemplate.trim() || DEFAULT_GREETING_TEMPLATE);
+      localStorage.setItem(
+        "kttl_zalo_greeting_template",
+        clubTemplate.greetingTemplate.trim() || DEFAULT_CLUB_RECEIPT_TEMPLATE.greetingTemplate
+      );
     } catch (err) {}
 
     setSavedSuccess(true);
@@ -463,10 +490,10 @@ export default function CoachSettingsPage() {
               </div>
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
-                  2. Mẫu Tin Nhắn Zalo Thông Báo Học Phí
+                  2. Mẫu Phiếu Thu & Tin Nhắn Zalo (Tách Riêng Lớp Cơ Sở KTTL / Lớp Riêng HLV)
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Nội dung tin nhắn đi kèm thẻ học phí khi gửi qua phần mềm Zalo Bulk Sender hoặc sao chép gửi thủ công.
+                  Tùy chỉnh riêng nội dung phiếu thu, lời chào và ghi chú cho lớp tại cơ sở CLB KTTL và lớp riêng của HLV. Hệ thống tự động áp dụng đúng mẫu theo từng lớp.
                 </p>
               </div>
             </div>
@@ -474,19 +501,68 @@ export default function CoachSettingsPage() {
             <button
               type="button"
               onClick={handleResetZaloTemplate}
-              className="flex items-center gap-1.5 rounded border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
-              title="Khôi phục mẫu tin nhắn mặc định ban đầu"
+              className="flex items-center gap-1.5 rounded border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors shrink-0"
+              title="Khôi phục mẫu mặc định cho tab đang chọn"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>Khôi Phục Mẫu</span>
             </button>
           </div>
 
-          <div className="mt-5 grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Tabs chọn chỉnh sửa Mẫu CLB KTTL hoặc Mẫu Lớp Riêng HLV */}
+          <div className="mt-4 flex flex-wrap items-center gap-2 rounded-lg bg-slate-100/80 p-1.5 w-fit border border-slate-200/80">
+            <button
+              type="button"
+              onClick={() => setActiveTemplateTab("CLUB")}
+              className={`flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-bold transition-all cursor-pointer ${
+                activeTemplateTab === "CLUB"
+                  ? "bg-brand-primary text-white shadow-xs"
+                  : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
+              }`}
+            >
+              <span>🏢 Mẫu Lớp Cơ Sở CLB KTTL</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTemplateTab("PRIVATE")}
+              className={`flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-bold transition-all cursor-pointer ${
+                activeTemplateTab === "PRIVATE"
+                  ? "bg-amber-600 text-white shadow-xs"
+                  : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
+              }`}
+            >
+              <span>🔒 Mẫu Lớp Riêng Của HLV</span>
+            </button>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Template Inputs (7 cols) */}
             <div className="lg:col-span-7 space-y-3.5 text-xs">
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">
+                  Tên đơn vị / Tiêu đề đầu phiếu thu ({activeTemplateTab === "PRIVATE" ? "Lớp riêng HLV" : "Cơ sở CLB KTTL"})
+                </label>
+                <input
+                  type="text"
+                  value={activeTemplate.organizationName}
+                  onChange={(e) => updateActiveTemplate({ organizationName: e.target.value })}
+                  placeholder={
+                    activeTemplateTab === "PRIVATE"
+                      ? DEFAULT_PRIVATE_RECEIPT_TEMPLATE.organizationName
+                      : DEFAULT_CLUB_RECEIPT_TEMPLATE.organizationName
+                  }
+                  className="w-full rounded border border-slate-200 bg-white p-2 font-bold text-slate-900 focus:border-brand-primary focus:outline-none"
+                />
+              </div>
+
               {/* Tin nhắn chào gửi kèm ảnh thẻ qua Zalo Bulk Sender */}
-              <div className="rounded border border-emerald-200 bg-emerald-50/50 p-3 space-y-2">
+              <div
+                className={`rounded border p-3 space-y-2 ${
+                  activeTemplateTab === "PRIVATE"
+                    ? "border-amber-200 bg-amber-50/50"
+                    : "border-emerald-200 bg-emerald-50/50"
+                }`}
+              >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <label className="flex items-center gap-2 font-bold text-slate-900 cursor-pointer select-none">
                     <input
@@ -511,6 +587,7 @@ export default function CoachSettingsPage() {
                       {[
                         { tag: "{studentName}", label: "Tên học viên" },
                         { tag: "{studentCode}", label: "Mã HV" },
+                        { tag: "{className}", label: "Lớp học" },
                         { tag: "{month}", label: "Tháng" },
                         { tag: "{year}", label: "Năm" },
                         { tag: "{totalAmount}", label: "Tổng học phí" },
@@ -519,11 +596,8 @@ export default function CoachSettingsPage() {
                           key={t.tag}
                           type="button"
                           onClick={() => {
-                            const next = `${greetingTemplate} ${t.tag}`;
-                            setGreetingTemplate(next);
-                            try {
-                              localStorage.setItem("kttl_zalo_greeting_template", next);
-                            } catch (err) {}
+                            const next = `${activeTemplate.greetingTemplate} ${t.tag}`;
+                            updateActiveTemplate({ greetingTemplate: next });
                           }}
                           className="rounded bg-white px-2 py-0.5 text-[11px] font-semibold text-brand-primary border border-emerald-200 hover:bg-emerald-100 transition-colors"
                         >
@@ -533,15 +607,13 @@ export default function CoachSettingsPage() {
                     </div>
                     <textarea
                       rows={2}
-                      value={greetingTemplate}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setGreetingTemplate(val);
-                        try {
-                          localStorage.setItem("kttl_zalo_greeting_template", val);
-                        } catch (err) {}
-                      }}
-                      placeholder={DEFAULT_GREETING_TEMPLATE}
+                      value={activeTemplate.greetingTemplate}
+                      onChange={(e) => updateActiveTemplate({ greetingTemplate: e.target.value })}
+                      placeholder={
+                        activeTemplateTab === "PRIVATE"
+                          ? DEFAULT_PRIVATE_RECEIPT_TEMPLATE.greetingTemplate
+                          : DEFAULT_CLUB_RECEIPT_TEMPLATE.greetingTemplate
+                      }
                       className="w-full rounded border border-emerald-200 bg-white p-2 text-xs text-slate-900 focus:border-brand-primary focus:outline-none"
                     />
                   </>
@@ -550,12 +622,12 @@ export default function CoachSettingsPage() {
 
               <div>
                 <label className="font-semibold text-slate-700 block mb-1">
-                  Tiêu đề tin nhắn
+                  Tiêu đề phiếu thu
                 </label>
                 <input
                   type="text"
-                  value={titleTemplate}
-                  onChange={(e) => setTitleTemplate(e.target.value)}
+                  value={activeTemplate.titleTemplate}
+                  onChange={(e) => updateActiveTemplate({ titleTemplate: e.target.value })}
                   className="w-full rounded border border-slate-200 bg-white p-2 font-bold text-slate-900 focus:border-brand-primary focus:outline-none"
                 />
               </div>
@@ -563,7 +635,7 @@ export default function CoachSettingsPage() {
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="font-semibold text-slate-700">
-                    Nội dung thông báo
+                    Nội dung thông báo trên phiếu thu
                   </label>
                   <span className="text-[11px] text-slate-400">
                     Bấm các thẻ bên dưới để chèn nhanh thông tin học viên
@@ -595,20 +667,20 @@ export default function CoachSettingsPage() {
 
                 <textarea
                   rows={4}
-                  value={bodyTemplate}
-                  onChange={(e) => setBodyTemplate(e.target.value)}
+                  value={activeTemplate.bodyTemplate}
+                  onChange={(e) => updateActiveTemplate({ bodyTemplate: e.target.value })}
                   className="w-full rounded border border-slate-200 bg-white p-2.5 text-xs leading-relaxed text-slate-900 focus:border-brand-primary focus:outline-none"
                 />
               </div>
 
               <div>
                 <label className="font-semibold text-slate-700 block mb-1">
-                  Ghi chú chân trang / Số Hotline hỗ trợ
+                  Ghi chú chân trang / Liên hệ hỗ trợ
                 </label>
                 <textarea
                   rows={2}
-                  value={footerNote}
-                  onChange={(e) => setFooterNote(e.target.value)}
+                  value={activeTemplate.footerNote}
+                  onChange={(e) => updateActiveTemplate({ footerNote: e.target.value })}
                   className="w-full rounded border border-slate-200 bg-white p-2 text-xs text-slate-700 focus:border-brand-primary focus:outline-none"
                 />
               </div>
@@ -617,47 +689,54 @@ export default function CoachSettingsPage() {
             {/* Live Zalo Preview (5 cols) */}
             <div className="lg:col-span-5">
               <span className="text-[10px] font-bold uppercase text-slate-500 tracking-wider mb-2 block text-center">
-                Mô Phỏng Tin Nhắn Zalo Phụ Huynh Nhận Được
+                Mô Phỏng Phiếu Thu ({activeTemplateTab === "PRIVATE" ? "Mẫu Lớp Riêng HLV" : "Mẫu Lớp Cơ Sở CLB KTTL"})
               </span>
 
               <div className="mt-1 rounded border border-slate-100 bg-slate-50/70 p-3.5">
                 {/* Zalo Chat Bubble */}
                 <div className="rounded bg-white p-3.5 border border-slate-100 shadow-[0_1px_2px_rgba(0,0,0,0.03)] space-y-2 text-xs">
                   <div className="flex items-center gap-2 border-b border-slate-100 pb-2">
-                    <div className="flex h-6 w-6 items-center justify-center rounded-full bg-blue-600 text-white font-bold text-[10px]">
-                      Zalo
+                    <div
+                      className={`flex h-6 w-6 items-center justify-center rounded-full text-white font-bold text-[10px] ${
+                        activeTemplateTab === "PRIVATE" ? "bg-amber-600" : "bg-blue-600"
+                      }`}
+                    >
+                      ♔
                     </div>
                     <div>
-                      <p className="font-semibold text-slate-900 text-xs">CLB Kiện Tướng Tương Lai</p>
-                      <p className="text-[10px] text-slate-400">Vừa xong</p>
+                      <p className="font-semibold text-slate-900 text-xs">{activeTemplate.organizationName}</p>
+                      <p className="text-[10px] text-slate-400">
+                        {activeTemplateTab === "PRIVATE" ? "Lớp riêng của HLV" : "Cơ sở CLB KTTL"}
+                      </p>
                     </div>
                   </div>
 
                   {sendGreeting && (
                     <div className="rounded bg-blue-50/70 border border-blue-100 px-2.5 py-2 text-[11px] text-slate-800 leading-relaxed">
-                      {(greetingTemplate || DEFAULT_GREETING_TEMPLATE)
+                      {activeTemplate.greetingTemplate
                         .replace(/\{studentName\}/g, "Nguyễn Minh Khang")
-                        .replace(/\{studentCode\}/g, "HS18")
-                        .replace(/\{month\}/g, "10")
+                        .replace(/\{studentCode\}/g, "HS001")
+                        .replace(/\{className\}/g, activeTemplateTab === "PRIVATE" ? "1:1 Minh Khang" : "Cờ vua Nhập Môn - K01")
+                        .replace(/\{month\}/g, "11")
                         .replace(/\{year\}/g, "2026")
                         .replace(/\{totalAmount\}/g, "600.000 đ")}
                     </div>
                   )}
 
                   <h4 className="font-bold text-blue-800 text-xs">
-                    {titleTemplate.replace("{month}", "10").replace("{year}", "2026")}
+                    {activeTemplate.titleTemplate.replace(/\{month\}/g, "11").replace(/\{year\}/g, "2026")}
                   </h4>
 
                   <p className="text-slate-700 leading-relaxed text-[11px]">
-                    {bodyTemplate
-                      .replace("{studentName}", "Nguyễn Minh Khang")
-                      .replace("{studentCode}", "HS001")
-                      .replace("{className}", "Cờ vua Nhập Môn - K01")
-                      .replace("{month}", "10")
-                      .replace("{year}", "2026")
-                      .replace("{presentCount}", "4")
-                      .replace("{totalAmount}", "600.000 đ")
-                      .replace("{transferContent}", "Nguyễn Minh Khang gửi HP T10")}
+                    {activeTemplate.bodyTemplate
+                      .replace(/\{studentName\}/g, "Nguyễn Minh Khang")
+                      .replace(/\{studentCode\}/g, "HS001")
+                      .replace(/\{className\}/g, activeTemplateTab === "PRIVATE" ? "1:1 Minh Khang" : "Cờ vua Nhập Môn - K01")
+                      .replace(/\{month\}/g, "11")
+                      .replace(/\{year\}/g, "2026")
+                      .replace(/\{presentCount\}/g, "4")
+                      .replace(/\{totalAmount\}/g, "600.000 đ")
+                      .replace(/\{transferContent\}/g, "Nguyễn Minh Khang gửi HP T11")}
                   </p>
 
                   <div className="rounded bg-blue-50/50 p-2 border border-blue-100 space-y-1 text-[11px]">
@@ -671,11 +750,11 @@ export default function CoachSettingsPage() {
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-500">Cú pháp CK:</span>
-                      <strong className="font-mono text-orange-600">Nguyễn Minh Khang gửi HP T10</strong>
+                      <strong className="font-mono text-orange-600">Nguyễn Minh Khang gửi HP T11</strong>
                     </div>
                   </div>
 
-                  <p className="text-[10px] italic text-slate-500">{footerNote}</p>
+                  <p className="text-[10px] italic text-slate-500">{activeTemplate.footerNote}</p>
 
                   <div className="pt-1 text-center">
                     <span className="inline-block rounded bg-emerald-50 text-emerald-800 border border-emerald-100 px-2 py-0.5 text-[10px] font-semibold">

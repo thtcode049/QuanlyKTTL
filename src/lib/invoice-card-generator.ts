@@ -1,6 +1,6 @@
 import JSZip from "jszip";
 import { formatCurrencyVND, generateVietQrDataUrl, resolveBank } from "./vietqr";
-import { dataStore } from "./data-store";
+import { dataStore, ReceiptTemplateType } from "./data-store";
 
 export interface InvoiceClassItem {
   className: string;
@@ -31,8 +31,13 @@ export interface InvoiceCardData {
   transferContent: string;
   vietQrUrl: string;
   classList?: InvoiceClassItem[];
+  isPrivateClass?: boolean;
+  templateType?: ReceiptTemplateType;
+  customOrganizationName?: string;
   customTitle?: string;
   customIntro?: string;
+  customFooterNote?: string;
+  customGreeting?: string;
 }
 
 function applyZaloPlaceholders(template: string, data: InvoiceCardData): string {
@@ -47,18 +52,39 @@ function applyZaloPlaceholders(template: string, data: InvoiceCardData): string 
     .replace(/\{transferContent\}/g, data.transferContent || "");
 }
 
+export function resolveReceiptTemplateType(data: InvoiceCardData): ReceiptTemplateType {
+  if (data.templateType) return data.templateType;
+  return data.isPrivateClass ? "PRIVATE" : "CLUB";
+}
+
+export function resolveInvoiceOrganization(data: InvoiceCardData): string {
+  if (data.customOrganizationName) return data.customOrganizationName;
+  const tpl = dataStore.getReceiptTemplate(resolveReceiptTemplateType(data));
+  return applyZaloPlaceholders(tpl.organizationName, data);
+}
+
 export function resolveInvoiceTitle(data: InvoiceCardData): string {
   if (data.customTitle) return data.customTitle;
-  const tpl = dataStore.zaloConfig?.titleTemplate;
-  if (tpl && tpl.trim()) return applyZaloPlaceholders(tpl, data);
-  return `[KTTL] THÔNG BÁO HỌC PHÍ THÁNG ${data.month}/${data.year}`;
+  const tpl = dataStore.getReceiptTemplate(resolveReceiptTemplateType(data));
+  return applyZaloPlaceholders(tpl.titleTemplate, data);
 }
 
 export function resolveInvoiceIntro(data: InvoiceCardData): string {
   if (data.customIntro) return data.customIntro;
-  const tpl = dataStore.zaloConfig?.bodyTemplate;
-  if (tpl && tpl.trim()) return applyZaloPlaceholders(tpl, data);
-  return `Kính gửi phụ huynh em ${data.studentName}, CLB Cờ vua Kiện Tướng Tương Lai xin gửi bảng tổng kết học phí tháng ${data.month}/${data.year}.`;
+  const tpl = dataStore.getReceiptTemplate(resolveReceiptTemplateType(data));
+  return applyZaloPlaceholders(tpl.bodyTemplate, data);
+}
+
+export function resolveInvoiceFooterNote(data: InvoiceCardData): string {
+  if (data.customFooterNote) return data.customFooterNote;
+  const tpl = dataStore.getReceiptTemplate(resolveReceiptTemplateType(data));
+  return applyZaloPlaceholders(tpl.footerNote, data);
+}
+
+export function resolveInvoiceGreeting(data: InvoiceCardData): string {
+  if (data.customGreeting) return data.customGreeting;
+  const tpl = dataStore.getReceiptTemplate(resolveReceiptTemplateType(data));
+  return applyZaloPlaceholders(tpl.greetingTemplate, data);
 }
 
 /**
