@@ -1,5 +1,5 @@
 {
-  "version": "2.2.2",
+  "version": "2.2.3",
   "downloadUrl": "/downloads/Zalo_Bulk_Sender.exe",
-  "notes": "Cho phép xóa từng dòng học viên khỏi danh sách gửi, tự động lọc học viên trùng đã gửi ở lớp trước, và tự động đồng bộ trạng thái Đã gửi lên Web."
+  "notes": "Tự động báo lỗi về hệ thống Web khi gửi thất bại (tài khoản Zalo chặn tìm kiếm/không tìm thấy SĐT) để HLV gửi thủ công, và tự động lọc bỏ học viên đã đóng học phí."
 }

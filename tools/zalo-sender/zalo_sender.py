@@ -44,7 +44,7 @@ LOG_DIR = DATA_DIR / "logs"
 CONFIG_FILE = DATA_DIR / "config.json"
 SENT_HISTORY_FILE = DATA_DIR / "sent_history.json"
 ZALO_URL = "https://chat.zalo.me/"
-APP_VERSION = "2.2.2"
+APP_VERSION = "2.2.3"
 DEFAULT_GREETING_TEMPLATE = (
     "CLB Cờ vua Kiện Tướng Tương Lai gửi Quý phụ huynh Thẻ Báo Học Phí tháng {month}/{year} của em {studentName} ({studentCode})."
 )
@@ -153,6 +153,34 @@ def notify_web_mark_sent(item: dict, log_cb=None):
     except Exception as e:
         if log_cb:
             log_cb(f"↳ Chưa đồng bộ trạng thái lên Web được ({e}).", "warn")
+
+
+def notify_web_mark_failed(item: dict, reason: str, log_cb=None):
+    server_url = str(load_tool_config().get("serverUrl") or "").strip().rstrip("/")
+    sid = str(item.get("studentId") or "").strip()
+    if not server_url or not sid:
+        return
+    try:
+        payload = json.dumps({
+            "action": "mark_failed",
+            "studentId": sid,
+            "month": item.get("month"),
+            "year": item.get("year"),
+            "reason": str(reason or "").strip() or "Tài khoản Zalo không cho phép tìm kiếm / Không tìm thấy SĐT",
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            f"{server_url}/api/coach/send-zalo-parents",
+            data=payload,
+            headers={"Content-Type": "application/json", "User-Agent": "KTTL-Zalo-Sender"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            res_data = json.loads(resp.read().decode("utf-8"))
+            if res_data.get("success") and log_cb:
+                log_cb(f"↳ Đã báo lỗi lên Web cho {item.get('studentName')} để HLV gửi thủ công.", "warn")
+    except Exception as e:
+        if log_cb:
+            log_cb(f"↳ Chưa báo lỗi lên Web được ({e}).", "warn")
 
 SEL_SEARCH = "input#contact-search-input"
 SEL_FRIEND = "div[id^='friend-item-']"
@@ -998,6 +1026,7 @@ class ZaloWorker(threading.Thread):
         TUYỆT ĐỐI KHÔNG BAO GIỜ fallback vào hội thoại ghim ở sidebar!
         """
         page = self.page
+        self._last_open_chat_error = "Không tìm thấy tài khoản Zalo (có thể chặn tìm kiếm SĐT hoặc chưa kết bạn)"
         try:
             # 1. Tìm ô tìm kiếm và điền SĐT
             search = page.locator("input#contact-search-input, input[placeholder*='Tìm kiếm']").first
@@ -1026,6 +1055,15 @@ class ZaloWorker(threading.Thread):
 
             # 3. Nếu KHÔNG tìm thấy bất kỳ kết quả nào cho SĐT này:
             if not found:
+                # Đọc thông báo từ Zalo Web để phân biệt chặn tìm kiếm / chưa đăng ký
+                try:
+                    search_text = page.locator(".search-list, #search-result, .global-search-no-result").first.inner_text(timeout=500).lower()
+                    if any(kw in search_text for kw in ("chặn tìm kiếm", "không cho phép tìm kiếm", "không cho phép người lạ")):
+                        self._last_open_chat_error = "Tài khoản Zalo chặn tìm kiếm qua SĐT"
+                    elif any(kw in search_text for kw in ("chưa đăng ký", "không tồn tại")):
+                        self._last_open_chat_error = "SĐT chưa đăng ký tài khoản Zalo"
+                except Exception:
+                    pass
                 # Xóa sạch ô tìm kiếm và đóng popup, trả về False ngay lập tức!
                 search.fill("")
                 page.keyboard.press("Escape")
@@ -1036,11 +1074,21 @@ class ZaloWorker(threading.Thread):
             page.keyboard.press("Escape")
             page.wait_for_timeout(400)
 
+            # Kiểm tra nếu tài khoản chặn nhận tin nhắn từ người lạ
+            try:
+                chat_text = page.locator("article#chatView, div#chatInput").first.inner_text(timeout=500).lower()
+                if any(kw in chat_text for kw in ("chặn tin nhắn từ người lạ", "không nhận tin nhắn từ người lạ")):
+                    self._last_open_chat_error = "Tài khoản Zalo chặn nhận tin nhắn từ người lạ"
+                    return False
+            except Exception:
+                pass
+
             # Kiểm tra ô nhập tin nhắn richInput của cuộc trò chuyện vừa mở
             chat_input = page.locator("article#chatView div#richInput, div#chatInput div#richInput, div#richInput").first
             if chat_input.is_visible():
                 return True
 
+            self._last_open_chat_error = "Không mở được khung chat Zalo (tài khoản hạn chế nhắn tin)"
             return False
         except Exception as e:
             try:
@@ -1130,7 +1178,12 @@ class ZaloWorker(threading.Thread):
         try:
             # 1. Tìm và mở cuộc trò chuyện
             if not self._open_chat_by_phone(phone, timeout=cfg.search_timeout):
-                return "NOT_FOUND", "Không tìm thấy trong bạn bè Zalo"
+                reason = getattr(
+                    self,
+                    "_last_open_chat_error",
+                    "Không tìm thấy tài khoản Zalo (có thể chặn tìm kiếm SĐT hoặc chưa kết bạn)",
+                )
+                return "NOT_FOUND", reason
 
             # 2. Chờ khung chat của người nhận hiện tại sẵn sàng
             chat_input = page.locator("article#chatView div#richInput, div#chatInput div#richInput, div#richInput").first
@@ -1247,6 +1300,11 @@ class ZaloWorker(threading.Thread):
                     w.writerow([datetime.now().strftime("%H:%M:%S"), code, name, phone, amount, status, detail])
                     f.flush()
                     self.emit("result", {"i": i, "total": total, "phone": phone, "name": name, "status": status, "detail": detail})
+                    threading.Thread(
+                        target=notify_web_mark_failed,
+                        args=(item, detail, self.log),
+                        daemon=True,
+                    ).start()
                     continue
 
                 # B. Gửi Zalo
@@ -1267,13 +1325,20 @@ class ZaloWorker(threading.Thread):
                         args=(item, self.log),
                         daemon=True,
                     ).start()
-                elif status == "ERROR":
-                    consecutive_err += 1
-                    if consecutive_err >= MAX_CONSECUTIVE_ERRORS:
-                        consecutive_err = 0
-                        self.pause_event.set()
-                        self.emit("paused", True)
-                        self.log(f"Lỗi {MAX_CONSECUTIVE_ERRORS} lần liên tiếp -> TẠM DỪNG. Kiểm tra cửa sổ Zalo rồi bấm Tiếp tục.", "error")
+                else:
+                    # Báo ngược lại hệ thống Web khi gửi thất bại (VD: Zalo chặn tìm kiếm SĐT / không tìm thấy / lỗi gửi)
+                    threading.Thread(
+                        target=notify_web_mark_failed,
+                        args=(item, detail, self.log),
+                        daemon=True,
+                    ).start()
+                    if status == "ERROR":
+                        consecutive_err += 1
+                        if consecutive_err >= MAX_CONSECUTIVE_ERRORS:
+                            consecutive_err = 0
+                            self.pause_event.set()
+                            self.emit("paused", True)
+                            self.log(f"Lỗi {MAX_CONSECUTIVE_ERRORS} lần liên tiếp -> TẠM DỪNG. Kiểm tra cửa sổ Zalo rồi bấm Tiếp tục.", "error")
 
                 if i == total:
                     break
@@ -1763,11 +1828,16 @@ class App(ctk.CTk):
             messagebox.showwarning("Dữ liệu rỗng", "File không chứa danh sách học sinh.")
             return
 
-        # Lọc bỏ học sinh 0 buổi và 0 đ
-        billable = [s for s in students if (s.get("presentCount") or 0) > 0 or (s.get("totalAmount") or 0) > 0]
-        skipped_zero = len(students) - len(billable)
+        # Lọc bỏ học sinh 0 buổi / 0 đ và học sinh đã đóng học phí (PAID)
+        billable_raw = [s for s in students if (s.get("presentCount") or 0) > 0 or (s.get("totalAmount") or 0) > 0]
+        skipped_zero = len(students) - len(billable_raw)
         if skipped_zero > 0:
             self.log(f"Đã tự động bỏ qua {skipped_zero} học viên 0 buổi / 0 đ.", "info")
+
+        billable = [s for s in billable_raw if str(s.get("status") or "").upper() != "PAID"]
+        skipped_paid = len(billable_raw) - len(billable)
+        if skipped_paid > 0:
+            self.log(f"Đã tự động bỏ qua {skipped_paid} học viên đã đóng học phí.", "info")
 
         self.original_invoice_items = list(billable)
         self.all_invoice_items = list(billable)

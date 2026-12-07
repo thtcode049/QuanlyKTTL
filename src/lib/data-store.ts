@@ -321,6 +321,8 @@ export interface MonthlyInvoiceData {
   totalAmount: number; // tuitionAmount + surchargeAmount
   status: 'PENDING' | 'PAID';
   zaloSentAt?: string;
+  zaloFailedAt?: string;
+  zaloFailReason?: string;
   vietQrUrl?: string;
   createdAt: string;
 }
@@ -592,6 +594,7 @@ class InMemoryDataStore {
   public invoices: MonthlyInvoiceData[] = [];
   public cachedInvoiceStatuses: Record<string, "PENDING" | "PAID"> = {};
   public cachedZaloSentAt: Record<string, string> = {};
+  public cachedZaloFailed: Record<string, { failedAt: string; reason: string }> = {};
   private lastCalculatedMonth: number = getPreviousMonthYear().month;
   private lastCalculatedYear: number = getPreviousMonthYear().year;
 
@@ -614,11 +617,21 @@ class InMemoryDataStore {
     if (typeof window === "undefined") return;
     try {
       const zaloSentMap: Record<string, string> = { ...this.cachedZaloSentAt };
+      const zaloFailedMap: Record<string, { failedAt: string; reason: string }> = { ...this.cachedZaloFailed };
       const invoiceStatusMap: Record<string, "PENDING" | "PAID"> = { ...this.cachedInvoiceStatuses };
       this.invoices.forEach((inv) => {
         if (inv.zaloSentAt) {
           zaloSentMap[inv.id] = inv.zaloSentAt;
           zaloSentMap[`${inv.classId}_${inv.studentId}_${inv.month}_${inv.year}`] = inv.zaloSentAt;
+          delete zaloFailedMap[inv.id];
+          delete zaloFailedMap[`${inv.classId}_${inv.studentId}_${inv.month}_${inv.year}`];
+        } else if (inv.zaloFailedAt) {
+          const failEntry = {
+            failedAt: inv.zaloFailedAt,
+            reason: inv.zaloFailReason || "Không tìm thấy / Zalo không cho phép tìm kiếm qua SĐT",
+          };
+          zaloFailedMap[inv.id] = failEntry;
+          zaloFailedMap[`${inv.classId}_${inv.studentId}_${inv.month}_${inv.year}`] = failEntry;
         }
         if (inv.status) {
           invoiceStatusMap[inv.id] = inv.status;
@@ -644,6 +657,7 @@ class InMemoryDataStore {
         coachBankConfigs: this.coachBankConfigs,
         zaloConfig: this.zaloConfig,
         zaloSentMap,
+        zaloFailedMap,
         invoiceStatusMap,
       };
       localStorage.setItem("kttll_datastore", JSON.stringify(payload));
@@ -767,6 +781,22 @@ class InMemoryDataStore {
           const composite = data.zaloSentMap[`${inv.classId}_${inv.studentId}_${inv.month}_${inv.year}`];
           if (direct) inv.zaloSentAt = direct;
           else if (composite) inv.zaloSentAt = composite;
+        });
+      }
+
+      // Phục hồi trạng thái gửi Zalo thất bại (cần gửi thủ công)
+      if (data.zaloFailedMap && typeof data.zaloFailedMap === "object") {
+        this.cachedZaloFailed = { ...this.cachedZaloFailed, ...data.zaloFailedMap };
+        this.invoices.forEach((inv) => {
+          if (inv.zaloSentAt) return;
+          const direct = data.zaloFailedMap[inv.id];
+          const composite = data.zaloFailedMap[`${inv.classId}_${inv.studentId}_${inv.month}_${inv.year}`];
+          const studentMonth = data.zaloFailedMap[`${inv.studentId}_${inv.month}_${inv.year}`];
+          const found = direct || composite || studentMonth;
+          if (found?.failedAt) {
+            inv.zaloFailedAt = found.failedAt;
+            inv.zaloFailReason = found.reason;
+          }
         });
       }
 
@@ -1016,11 +1046,42 @@ class InMemoryDataStore {
                   : new Date(inv.zaloSentAt).toISOString();
               this.cachedZaloSentAt[composite] = isoSent;
               this.cachedZaloSentAt[inv.id] = isoSent;
+              delete this.cachedZaloFailed[composite];
+              delete this.cachedZaloFailed[inv.id];
+              delete this.cachedZaloFailed[studentMonth];
               if (localMatch) {
                 localMatch.zaloSentAt = isoSent;
+                delete localMatch.zaloFailedAt;
+                delete localMatch.zaloFailReason;
                 this.cachedZaloSentAt[localMatch.id] = isoSent;
+                delete this.cachedZaloFailed[localMatch.id];
               }
               this.cachedZaloSentAt[studentMonth] = isoSent;
+            } else if (inv.zaloFailedAt) {
+              const isoFailed =
+                typeof inv.zaloFailedAt === "string"
+                  ? inv.zaloFailedAt
+                  : new Date(inv.zaloFailedAt).toISOString();
+              const failEntry = {
+                failedAt: isoFailed,
+                reason: inv.zaloFailReason || "Tài khoản Zalo không cho phép tìm kiếm / Không tìm thấy SĐT",
+              };
+              this.cachedZaloFailed[composite] = failEntry;
+              this.cachedZaloFailed[inv.id] = failEntry;
+              this.cachedZaloFailed[studentMonth] = failEntry;
+              if (localMatch && !localMatch.zaloSentAt) {
+                localMatch.zaloFailedAt = failEntry.failedAt;
+                localMatch.zaloFailReason = failEntry.reason;
+                this.cachedZaloFailed[localMatch.id] = failEntry;
+              }
+            } else {
+              delete this.cachedZaloFailed[composite];
+              delete this.cachedZaloFailed[inv.id];
+              if (localMatch) {
+                delete localMatch.zaloFailedAt;
+                delete localMatch.zaloFailReason;
+                delete this.cachedZaloFailed[localMatch.id];
+              }
             }
           });
         }
@@ -1504,6 +1565,14 @@ class InMemoryDataStore {
           (existing?.id ? this.cachedZaloSentAt[existing.id] : undefined) ||
           existing?.zaloSentAt ||
           this.cachedZaloSentAt[studentMonthKey];
+        const savedFailed = !savedSentAt
+          ? (this.cachedZaloFailed[compositeKey] ||
+              (existing?.id ? this.cachedZaloFailed[existing.id] : undefined) ||
+              (existing?.zaloFailedAt
+                ? { failedAt: existing.zaloFailedAt, reason: existing.zaloFailReason || "" }
+                : undefined) ||
+              this.cachedZaloFailed[studentMonthKey])
+          : undefined;
 
         newInvoices.push({
           id: existing?.id || `inv-${cls.id}-${student.id}-${month}-${year}`,
@@ -1520,6 +1589,8 @@ class InMemoryDataStore {
           totalAmount,
           status,
           zaloSentAt: savedSentAt,
+          zaloFailedAt: savedFailed?.failedAt,
+          zaloFailReason: savedFailed?.reason,
           vietQrUrl: existing?.vietQrUrl,
           createdAt: existing?.createdAt || new Date().toISOString(),
         });
@@ -1568,15 +1639,20 @@ class InMemoryDataStore {
     this.saveToLocalStorage();
   }
 
-  // Đánh dấu hóa đơn đã gửi Zalo thành công
+  // Đánh dấu hóa đơn đã gửi Zalo thành công (đồng thời xóa trạng thái lỗi gửi nếu có)
   public markInvoiceZaloSent(invoiceId: string, sentAt?: string) {
     const inv = this.invoices.find((i) => i.id === invoiceId);
     if (inv) {
       const iso = sentAt || new Date().toISOString();
       inv.zaloSentAt = iso;
+      delete inv.zaloFailedAt;
+      delete inv.zaloFailReason;
       this.cachedZaloSentAt[inv.id] = iso;
       this.cachedZaloSentAt[`${inv.classId}_${inv.studentId}_${inv.month}_${inv.year}`] = iso;
       this.cachedZaloSentAt[`${inv.studentId}_${inv.month}_${inv.year}`] = iso;
+      delete this.cachedZaloFailed[inv.id];
+      delete this.cachedZaloFailed[`${inv.classId}_${inv.studentId}_${inv.month}_${inv.year}`];
+      delete this.cachedZaloFailed[`${inv.studentId}_${inv.month}_${inv.year}`];
       this.saveToLocalStorage();
     }
   }
@@ -1595,10 +1671,40 @@ class InMemoryDataStore {
     const iso = sentAt || new Date().toISOString();
     this.cachedZaloSentAt[`${classId}_${studentId}_${month}_${year}`] = iso;
     this.cachedZaloSentAt[`${studentId}_${month}_${year}`] = iso;
+    delete this.cachedZaloFailed[`${classId}_${studentId}_${month}_${year}`];
+    delete this.cachedZaloFailed[`${studentId}_${month}_${year}`];
     if (inv) {
       inv.zaloSentAt = iso;
+      delete inv.zaloFailedAt;
+      delete inv.zaloFailReason;
       this.cachedZaloSentAt[inv.id] = iso;
+      delete this.cachedZaloFailed[inv.id];
     }
+    this.saveToLocalStorage();
+  }
+
+  // Ghi nhận học viên gửi bằng Tool Zalo thất bại (không cho phép tìm kiếm / không tìm thấy SĐT) để HLV gửi thủ công
+  public markInvoiceZaloFailedByStudent(
+    studentId: string,
+    month: number,
+    year: number,
+    reason: string,
+    failedAt?: string
+  ) {
+    const iso = failedAt || new Date().toISOString();
+    const failEntry = {
+      failedAt: iso,
+      reason: reason || "Tài khoản Zalo không cho phép tìm kiếm / Không tìm thấy SĐT",
+    };
+    this.cachedZaloFailed[`${studentId}_${month}_${year}`] = failEntry;
+    this.invoices.forEach((inv) => {
+      if (inv.studentId === studentId && inv.month === month && inv.year === year && !inv.zaloSentAt) {
+        inv.zaloFailedAt = failEntry.failedAt;
+        inv.zaloFailReason = failEntry.reason;
+        this.cachedZaloFailed[inv.id] = failEntry;
+        this.cachedZaloFailed[`${inv.classId}_${inv.studentId}_${inv.month}_${inv.year}`] = failEntry;
+      }
+    });
     this.saveToLocalStorage();
   }
 

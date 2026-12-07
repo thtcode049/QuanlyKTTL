@@ -59,6 +59,8 @@ export async function GET(request: Request) {
           year: true,
           status: true,
           zaloSentAt: true,
+          zaloFailedAt: true,
+          zaloFailReason: true,
         },
       }),
     ]);

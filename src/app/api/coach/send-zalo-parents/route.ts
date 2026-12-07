@@ -542,9 +542,9 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { action, studentId, studentIds, month, year } = body;
+    const { action, studentId, studentIds, month, year, reason } = body;
 
-    // Đánh dấu học viên đã gửi thẻ học phí qua Tool Zalo (lưu cả RAM & PostgreSQL)
+    // Đánh dấu học viên đã gửi thẻ học phí qua Tool Zalo hoặc thủ công (lưu cả RAM & PostgreSQL)
     if (action === "mark_sent") {
       const nowDate = new Date();
       const now = nowDate.toISOString();
@@ -566,9 +566,14 @@ export async function POST(req: NextRequest) {
           (!numYear || inv.year === numYear)
         ) {
           inv.zaloSentAt = now;
+          delete inv.zaloFailedAt;
+          delete inv.zaloFailReason;
           dataStore.cachedZaloSentAt[inv.id] = now;
           dataStore.cachedZaloSentAt[`${inv.classId}_${inv.studentId}_${inv.month}_${inv.year}`] = now;
           dataStore.cachedZaloSentAt[`${inv.studentId}_${inv.month}_${inv.year}`] = now;
+          delete dataStore.cachedZaloFailed[inv.id];
+          delete dataStore.cachedZaloFailed[`${inv.classId}_${inv.studentId}_${inv.month}_${inv.year}`];
+          delete dataStore.cachedZaloFailed[`${inv.studentId}_${inv.month}_${inv.year}`];
         }
       });
       dataStore.saveToLocalStorage();
@@ -582,7 +587,7 @@ export async function POST(req: NextRequest) {
               ...(numMonth ? { month: numMonth } : {}),
               ...(numYear ? { year: numYear } : {}),
             },
-            data: { zaloSentAt: nowDate },
+            data: { zaloSentAt: nowDate, zaloFailedAt: null, zaloFailReason: null },
           });
 
           // Nếu học viên chưa có dòng MonthlyInvoice trong DB cho tháng/năm này -> tự tạo từ lớp đang học hoặc điểm danh trong tháng
@@ -644,6 +649,8 @@ export async function POST(req: NextRequest) {
                       totalAmount: tuition,
                       status: "PENDING",
                       zaloSentAt: nowDate,
+                      zaloFailedAt: null,
+                      zaloFailReason: null,
                     },
                   })
                   .catch(() => {});
@@ -656,6 +663,164 @@ export async function POST(req: NextRequest) {
       }
 
       return NextResponse.json({ success: true, message: "Đã cập nhật trạng thái gửi thẻ học phí qua Tool Zalo!" });
+    }
+
+    // Báo lỗi gửi từ Tool Zalo (VD: tài khoản Zalo chặn tìm kiếm SĐT / không tìm thấy) để HLV nắm và gửi thủ công
+    if (action === "mark_failed") {
+      const nowDate = new Date();
+      const now = nowDate.toISOString();
+      const cleanReason =
+        String(reason || "").trim() ||
+        "Tài khoản Zalo không cho phép tìm kiếm / Không tìm thấy SĐT";
+      const targetIds: string[] = [];
+      if (studentId) targetIds.push(String(studentId));
+      if (Array.isArray(studentIds)) {
+        studentIds.forEach((id: any) => {
+          if (id && !targetIds.includes(String(id))) targetIds.push(String(id));
+        });
+      }
+
+      const numMonth = month ? Number(month) : undefined;
+      const numYear = year ? Number(year) : undefined;
+
+      if (numMonth && numYear) {
+        targetIds.forEach((sid) => {
+          dataStore.markInvoiceZaloFailedByStudent(sid, numMonth, numYear, cleanReason, now);
+        });
+      }
+
+      if (targetIds.length > 0) {
+        try {
+          await prisma.monthlyInvoice.updateMany({
+            where: {
+              studentId: { in: targetIds },
+              ...(numMonth ? { month: numMonth } : {}),
+              ...(numYear ? { year: numYear } : {}),
+            },
+            data: {
+              zaloFailedAt: nowDate,
+              zaloFailReason: cleanReason,
+            },
+          });
+
+          // Nếu học viên chưa có dòng MonthlyInvoice trong DB cho tháng/năm này -> tự tạo để lưu vết lỗi
+          if (numMonth && numYear) {
+            const monthStart = new Date(Date.UTC(numYear, numMonth - 1, 1));
+            const monthEnd = new Date(Date.UTC(numYear, numMonth, 1));
+            for (const sid of targetIds) {
+              const studentDb = await prisma.student.findUnique({
+                where: { id: sid },
+                include: { classes: { include: { classroom: true } } },
+              });
+              if (!studentDb) continue;
+
+              const existingMonthInvs = await prisma.monthlyInvoice.findMany({
+                where: { studentId: sid, month: numMonth, year: numYear },
+                select: { classId: true },
+              });
+              const existingClassSet = new Set(existingMonthInvs.map((e) => e.classId));
+
+              const candidateClassMap = new Map<string, number>();
+              studentDb.classes.forEach((cs) => {
+                candidateClassMap.set(cs.classId, cs.classroom.feePerSession);
+              });
+
+              const monthAttendance = await prisma.attendanceRecord.findMany({
+                where: {
+                  studentId: sid,
+                  session: { date: { gte: monthStart, lt: monthEnd } },
+                },
+                include: { session: { include: { classroom: true } } },
+              });
+              monthAttendance.forEach((rec) => {
+                candidateClassMap.set(rec.session.classId, rec.session.classroom.feePerSession);
+              });
+
+              for (const [cid, clsFee] of candidateClassMap.entries()) {
+                if (existingClassSet.has(cid)) continue;
+                const presentCnt = monthAttendance.filter(
+                  (r) => r.session.classId === cid && r.status === "PRESENT"
+                ).length;
+                const fee = studentDb.customFeePerSession ?? clsFee;
+                const tuition = presentCnt * fee;
+                const paddedM = numMonth.toString().padStart(2, "0");
+                const cleanCode = (studentDb.code || sid.slice(0, 4)).replace(/[^a-zA-Z0-9_-]/g, "");
+                const uniqueCode = `HP-${numYear}${paddedM}-${cleanCode}-${sid.slice(0, 6)}-${cid.slice(0, 6)}`;
+                await prisma.monthlyInvoice
+                  .create({
+                    data: {
+                      invoiceCode: uniqueCode,
+                      classId: cid,
+                      studentId: sid,
+                      month: numMonth,
+                      year: numYear,
+                      presentCount: presentCnt,
+                      feePerSession: fee,
+                      tuitionAmount: tuition,
+                      surchargeAmount: 0,
+                      totalAmount: tuition,
+                      status: "PENDING",
+                      zaloFailedAt: nowDate,
+                      zaloFailReason: cleanReason,
+                    },
+                  })
+                  .catch(() => {});
+              }
+            }
+          }
+        } catch (dbErr) {
+          console.warn("Lỗi lưu zaloFailedAt xuống PostgreSQL:", dbErr);
+        }
+      }
+
+      return NextResponse.json({
+        success: true,
+        message: "Đã ghi nhận lỗi gửi Zalo để HLV gửi thủ công!",
+      });
+    }
+
+    // Hủy đánh dấu đã gửi Zalo (đồng bộ DB)
+    if (action === "unmark_sent") {
+      const targetIds: string[] = [];
+      if (studentId) targetIds.push(String(studentId));
+      if (Array.isArray(studentIds)) {
+        studentIds.forEach((id: any) => {
+          if (id && !targetIds.includes(String(id))) targetIds.push(String(id));
+        });
+      }
+      const numMonth = month ? Number(month) : undefined;
+      const numYear = year ? Number(year) : undefined;
+
+      dataStore.invoices.forEach((inv) => {
+        if (
+          targetIds.includes(inv.studentId) &&
+          (!numMonth || inv.month === numMonth) &&
+          (!numYear || inv.year === numYear)
+        ) {
+          delete inv.zaloSentAt;
+          delete dataStore.cachedZaloSentAt[inv.id];
+          delete dataStore.cachedZaloSentAt[`${inv.classId}_${inv.studentId}_${inv.month}_${inv.year}`];
+          delete dataStore.cachedZaloSentAt[`${inv.studentId}_${inv.month}_${inv.year}`];
+        }
+      });
+      dataStore.saveToLocalStorage();
+
+      if (targetIds.length > 0) {
+        try {
+          await prisma.monthlyInvoice.updateMany({
+            where: {
+              studentId: { in: targetIds },
+              ...(numMonth ? { month: numMonth } : {}),
+              ...(numYear ? { year: numYear } : {}),
+            },
+            data: { zaloSentAt: null },
+          });
+        } catch (dbErr) {
+          console.warn("Lỗi hủy zaloSentAt trên PostgreSQL:", dbErr);
+        }
+      }
+
+      return NextResponse.json({ success: true, message: "Đã hủy đánh dấu đã gửi Zalo!" });
     }
 
     return NextResponse.json({

@@ -21,6 +21,7 @@ import {
   Copy,
   FileImage,
   FolderArchive,
+  AlertTriangle,
 } from "lucide-react";
 import confetti from "canvas-confetti";
 import { ClassroomData, BranchData, InvoiceSurchargeItem, dataStore } from "@/lib/data-store";
@@ -54,6 +55,8 @@ export interface StudentParentInvoiceItem {
   totalAmount: number;
   status: "PENDING" | "PAID";
   zaloSentAt?: string;
+  zaloFailedAt?: string;
+  zaloFailReason?: string;
   transferContent: string;
   vietQrUrl: string;
   bankName: string;
@@ -72,6 +75,7 @@ interface ZaloParentSenderModalProps {
   year: number;
   students: StudentParentInvoiceItem[];
   initialStudentId?: string;
+  initialFilterTab?: "ALL" | "UNSENT" | "FAILED" | "SENT";
   onSentSuccess?: () => void;
 }
 
@@ -84,6 +88,7 @@ export default function ZaloParentSenderModal({
   year,
   students,
   initialStudentId,
+  initialFilterTab = "ALL",
   onSentSuccess,
 }: ZaloParentSenderModalProps) {
   const [selectedStudent, setSelectedStudent] = useState<StudentParentInvoiceItem | null>(() => {
@@ -94,8 +99,8 @@ export default function ZaloParentSenderModal({
     return students[0] || null;
   });
 
-  // Bộ lọc danh sách học viên: "ALL" | "UNSENT" | "SENT"
-  const [filterTab, setFilterTab] = useState<"ALL" | "UNSENT" | "SENT">("ALL");
+  // Bộ lọc danh sách học viên: "ALL" | "UNSENT" | "FAILED" | "SENT"
+  const [filterTab, setFilterTab] = useState<"ALL" | "UNSENT" | "FAILED" | "SENT">(initialFilterTab);
 
   // Hiển thị tab Hướng dẫn dùng tool
   const [showGuide, setShowGuide] = useState(false);
@@ -190,9 +195,15 @@ export default function ZaloParentSenderModal({
     }
   }, [isOpen]);
 
+  useEffect(() => {
+    if (isOpen) {
+      setFilterTab(initialFilterTab);
+    }
+  }, [isOpen, initialFilterTab]);
+
   if (!isOpen || !classroom) return null;
 
-  // Đánh dấu 1 học sinh đã gửi qua Tool
+  // Đánh dấu 1 học sinh đã gửi qua Tool hoặc gửi thủ công
   const markStudentAsSent = (studentId: string) => {
     const now = new Date().toISOString();
     const nextMap = { ...sentMap, [studentId]: now };
@@ -202,6 +213,14 @@ export default function ZaloParentSenderModal({
       dataStore.invoices.forEach((inv) => {
         if (inv.studentId === studentId && inv.month === month && inv.year === year) {
           inv.zaloSentAt = now;
+          delete inv.zaloFailedAt;
+          delete inv.zaloFailReason;
+          dataStore.cachedZaloSentAt[inv.id] = now;
+          dataStore.cachedZaloSentAt[`${inv.classId}_${inv.studentId}_${inv.month}_${inv.year}`] = now;
+          dataStore.cachedZaloSentAt[`${inv.studentId}_${inv.month}_${inv.year}`] = now;
+          delete dataStore.cachedZaloFailed[inv.id];
+          delete dataStore.cachedZaloFailed[`${inv.classId}_${inv.studentId}_${inv.month}_${inv.year}`];
+          delete dataStore.cachedZaloFailed[`${inv.studentId}_${inv.month}_${inv.year}`];
         }
       });
       dataStore.saveToLocalStorage();
@@ -232,6 +251,9 @@ export default function ZaloParentSenderModal({
       dataStore.invoices.forEach((inv) => {
         if (inv.studentId === studentId && inv.month === month && inv.year === year) {
           delete inv.zaloSentAt;
+          delete dataStore.cachedZaloSentAt[inv.id];
+          delete dataStore.cachedZaloSentAt[`${inv.classId}_${inv.studentId}_${inv.month}_${inv.year}`];
+          delete dataStore.cachedZaloSentAt[`${inv.studentId}_${inv.month}_${inv.year}`];
         }
       });
       dataStore.saveToLocalStorage();
@@ -241,6 +263,9 @@ export default function ZaloParentSenderModal({
       );
       if (inv) {
         delete inv.zaloSentAt;
+        delete dataStore.cachedZaloSentAt[inv.id];
+        delete dataStore.cachedZaloSentAt[`${inv.classId}_${inv.studentId}_${inv.month}_${inv.year}`];
+        delete dataStore.cachedZaloSentAt[`${inv.studentId}_${inv.month}_${inv.year}`];
         dataStore.saveToLocalStorage();
       }
     }
@@ -248,6 +273,12 @@ export default function ZaloParentSenderModal({
     try {
       localStorage.setItem("kttl_zalo_sent_records", JSON.stringify(nextMap));
     } catch (e) {}
+
+    fetch("/api/coach/send-zalo-parents", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "unmark_sent", studentId, month, year }),
+    }).catch(() => {});
 
     if (onSentSuccess) onSentSuccess();
     showToast("Đã hủy đánh dấu học viên này!");
@@ -257,12 +288,22 @@ export default function ZaloParentSenderModal({
   const markAllStudentsAsSent = () => {
     const now = new Date().toISOString();
     const nextMap = { ...sentMap };
+    const markedIds: string[] = [];
     students.forEach((st) => {
       nextMap[st.studentId] = now;
+      markedIds.push(st.studentId);
       if (classroom.id === "all") {
         dataStore.invoices.forEach((inv) => {
           if (inv.studentId === st.studentId && inv.month === month && inv.year === year) {
             inv.zaloSentAt = now;
+            delete inv.zaloFailedAt;
+            delete inv.zaloFailReason;
+            dataStore.cachedZaloSentAt[inv.id] = now;
+            dataStore.cachedZaloSentAt[`${inv.classId}_${inv.studentId}_${inv.month}_${inv.year}`] = now;
+            dataStore.cachedZaloSentAt[`${inv.studentId}_${inv.month}_${inv.year}`] = now;
+            delete dataStore.cachedZaloFailed[inv.id];
+            delete dataStore.cachedZaloFailed[`${inv.classId}_${inv.studentId}_${inv.month}_${inv.year}`];
+            delete dataStore.cachedZaloFailed[`${inv.studentId}_${inv.month}_${inv.year}`];
           }
         });
       } else {
@@ -275,6 +316,12 @@ export default function ZaloParentSenderModal({
     try {
       localStorage.setItem("kttl_zalo_sent_records", JSON.stringify(nextMap));
     } catch (e) {}
+
+    fetch("/api/coach/send-zalo-parents", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "mark_sent", studentIds: markedIds, month, year }),
+    }).catch(() => {});
 
     try {
       confetti({
@@ -489,11 +536,13 @@ export default function ZaloParentSenderModal({
   const missingPhoneStudents = students.filter((st) => !hasValidParentPhone(st));
 
   const sentCount = sendableStudents.filter((st) => !!sentMap[st.studentId]).length;
+  const failedCount = sendableStudents.filter((st) => !sentMap[st.studentId] && !!st.zaloFailedAt).length;
   const unsentCount = Math.max(0, sendableStudents.length - sentCount);
   const totalAmount = students.reduce((sum, s) => sum + s.totalAmount, 0);
 
   const filteredStudents = sendableStudents.filter((st) => {
     if (filterTab === "UNSENT") return !sentMap[st.studentId];
+    if (filterTab === "FAILED") return !sentMap[st.studentId] && !!st.zaloFailedAt;
     if (filterTab === "SENT") return !!sentMap[st.studentId];
     return true;
   });
@@ -873,7 +922,7 @@ export default function ZaloParentSenderModal({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1 bg-slate-100 p-1 rounded w-fit">
+                <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded w-fit">
                   <button
                     type="button"
                     onClick={() => setFilterTab("ALL")}
@@ -898,6 +947,19 @@ export default function ZaloParentSenderModal({
                   </button>
                   <button
                     type="button"
+                    onClick={() => setFilterTab("FAILED")}
+                    className={`rounded px-2.5 py-1 text-xs font-medium transition-all flex items-center gap-1 ${
+                      filterTab === "FAILED"
+                        ? "bg-rose-600 text-white shadow-xs font-semibold"
+                        : failedCount > 0
+                        ? "bg-rose-50 text-rose-700 font-semibold border border-rose-200 hover:bg-rose-100"
+                        : "text-slate-600 hover:text-rose-700"
+                    }`}
+                  >
+                    <span>⚠️ Lỗi gửi ({failedCount})</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setFilterTab("SENT")}
                     className={`rounded px-2.5 py-1 text-xs font-medium transition-all flex items-center gap-1 ${
                       filterTab === "SENT"
@@ -916,6 +978,7 @@ export default function ZaloParentSenderModal({
                   const isSelected = previewStudent?.studentId === st.studentId;
                   const sentTimeIso = sentMap[st.studentId];
                   const isSent = !!sentTimeIso;
+                  const isFailed = !isSent && !!st.zaloFailedAt;
 
                   return (
                     <div
@@ -924,6 +987,8 @@ export default function ZaloParentSenderModal({
                       className={`cursor-pointer rounded p-3 transition-all border ${
                         isSelected
                           ? "border-emerald-500 bg-emerald-50/40 shadow-xs ring-1 ring-emerald-500"
+                          : isFailed
+                          ? "border-rose-300 bg-rose-50/40 hover:border-rose-400"
                           : isSent
                           ? "border-emerald-200/60 bg-emerald-50/15 hover:border-emerald-300"
                           : "border-slate-200/80 bg-white hover:border-slate-300 hover:bg-slate-50/50"
@@ -935,6 +1000,8 @@ export default function ZaloParentSenderModal({
                             className={`flex h-9 w-9 shrink-0 items-center justify-center rounded font-bold text-xs ${
                               isSelected
                                 ? "bg-emerald-600 text-white shadow-xs"
+                                : isFailed
+                                ? "bg-rose-100 text-rose-800"
                                 : isSent
                                 ? "bg-emerald-100 text-emerald-800"
                                 : "bg-slate-100 text-slate-700"
@@ -959,11 +1026,16 @@ export default function ZaloParentSenderModal({
                                 {st.status === "PAID" ? "Đã đóng" : "Chờ đóng"}
                               </span>
 
-                              {/* Huy hiệu xác nhận đã gửi qua Tool */}
+                              {/* Huy hiệu xác nhận đã gửi / lỗi gửi qua Tool */}
                               {isSent ? (
                                 <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-1.5 py-0.2 text-[10px] font-bold text-emerald-800 border border-emerald-300">
                                   <Check className="h-2.5 w-2.5 text-emerald-600" />
                                   <span>Đã gửi ({formatSentTime(sentTimeIso)})</span>
+                                </span>
+                              ) : isFailed ? (
+                                <span className="inline-flex items-center gap-1 rounded bg-rose-100 px-1.5 py-0.2 text-[10px] font-bold text-rose-800 border border-rose-300">
+                                  <AlertTriangle className="h-2.5 w-2.5 text-rose-600" />
+                                  <span>Lỗi gửi • Cần gửi thủ công</span>
                                 </span>
                               ) : (
                                 <span className="rounded bg-slate-100 px-1.5 py-0.2 text-[10px] font-medium text-slate-500">
@@ -971,6 +1043,12 @@ export default function ZaloParentSenderModal({
                                 </span>
                               )}
                             </div>
+
+                            {isFailed && (
+                              <p className="mt-1 rounded bg-rose-100/70 px-2 py-0.5 text-[10.5px] font-medium text-rose-800 border border-rose-200/80">
+                                Lý do: {st.zaloFailReason || "Tài khoản Zalo không cho phép tìm kiếm qua SĐT"}
+                              </p>
+                            )}
 
                             <p className="mt-0.5 text-xs text-slate-500 truncate">
                               SĐT:{" "}
@@ -986,11 +1064,25 @@ export default function ZaloParentSenderModal({
                           </div>
                         </div>
 
-                        {/* Nút đánh dấu đã gửi qua Tool */}
+                        {/* Nút tải ảnh (khi lỗi) & đánh dấu đã gửi */}
                         <div
                           className="flex items-center gap-1.5 shrink-0 self-end sm:self-center"
                           onClick={(e) => e.stopPropagation()}
                         >
+                          {isFailed && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                downloadInvoiceCardPng(toInvoiceCardData(st));
+                                showToast(`Đã tải ảnh thẻ của em ${st.studentName} để gửi thủ công!`);
+                              }}
+                              className="flex items-center gap-1 rounded bg-rose-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-rose-700 transition-all"
+                              title="Tải ảnh PNG thẻ học phí để gửi thủ công qua Zalo"
+                            >
+                              <FileImage className="h-3.5 w-3.5" />
+                              <span>Tải thẻ</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {
@@ -998,18 +1090,30 @@ export default function ZaloParentSenderModal({
                                 unmarkStudentAsSent(st.studentId);
                               } else {
                                 markStudentAsSent(st.studentId);
-                                showToast(`Đã đánh dấu em ${st.studentName} là "Đã gửi qua Tool"!`);
+                                showToast(
+                                  isFailed
+                                    ? `Đã xác nhận gửi thủ công xong cho em ${st.studentName}!`
+                                    : `Đã đánh dấu em ${st.studentName} là "Đã gửi qua Tool"!`
+                                );
                               }
                             }}
                             className={`flex items-center gap-1 rounded px-2.5 py-1 text-[11px] font-semibold transition-all ${
                               isSent
                                 ? "bg-emerald-100 text-emerald-800 border border-emerald-300 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200"
+                                : isFailed
+                                ? "bg-emerald-600 text-white hover:bg-emerald-700"
                                 : "bg-slate-100 text-slate-600 border border-slate-200 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200"
                             }`}
-                            title={isSent ? "Bấm để hủy đánh dấu đã gửi" : "Bấm để đánh dấu đã gửi qua Tool"}
+                            title={
+                              isSent
+                                ? "Bấm để hủy đánh dấu đã gửi"
+                                : isFailed
+                                ? "Xác nhận đã gửi thủ công xong cho phụ huynh"
+                                : "Bấm để đánh dấu đã gửi qua Tool"
+                            }
                           >
                             <Check className="h-3.5 w-3.5" />
-                            <span>{isSent ? "Đã gửi" : "Đánh dấu"}</span>
+                            <span>{isSent ? "Đã gửi" : isFailed ? "Đã gửi tay" : "Đánh dấu"}</span>
                           </button>
                         </div>
                       </div>
@@ -1021,6 +1125,8 @@ export default function ZaloParentSenderModal({
                   <div className="rounded border border-dashed border-slate-200 p-8 text-center text-slate-400 text-xs">
                     {filterTab === "UNSENT"
                       ? "Tuyệt vời! Toàn bộ phụ huynh có SĐT đã nhận thẻ học phí."
+                      : filterTab === "FAILED"
+                      ? "Không có học viên nào bị lỗi gửi qua Tool Zalo."
                       : filterTab === "SENT"
                       ? "Chưa có phụ huynh nào được gửi qua Tool trong tháng này."
                       : "Không có học viên nào có SĐT."}
@@ -1178,7 +1284,7 @@ export default function ZaloParentSenderModal({
 
               {previewStudent ? (
                 <div className="space-y-3">
-                  {/* Sent Confirmation Badge for Selected Student */}
+                  {/* Sent / Failed Confirmation Badge for Selected Student */}
                   {sentMap[previewStudent.studentId] ? (
                     <div className="rounded border border-emerald-300 bg-emerald-50 px-3 py-2 flex items-center justify-between text-xs text-emerald-900 shadow-xs">
                       <div className="flex items-center gap-1.5">
@@ -1197,6 +1303,33 @@ export default function ZaloParentSenderModal({
                       >
                         Hủy
                       </button>
+                    </div>
+                  ) : previewStudent.zaloFailedAt ? (
+                    <div className="rounded border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900 shadow-xs space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start gap-1.5">
+                          <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0 mt-0.5" />
+                          <div>
+                            <strong className="text-rose-800">Tool Zalo gửi không thành công</strong>
+                            <p className="text-[11px] text-rose-700 mt-0.5">
+                              {previewStudent.zaloFailReason || "Tài khoản Zalo không cho phép tìm kiếm qua SĐT."}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            markStudentAsSent(previewStudent.studentId);
+                            showToast(`Đã xác nhận gửi thủ công xong cho em ${previewStudent.studentName}!`);
+                          }}
+                          className="shrink-0 rounded bg-emerald-600 px-2 py-1 text-[10.5px] font-bold text-white hover:bg-emerald-700"
+                        >
+                          Đã gửi tay
+                        </button>
+                      </div>
+                      <p className="text-[10.5px] text-rose-700/90">
+                        Hãy tải hoặc sao chép ảnh thẻ bên dưới rồi gửi trực tiếp qua Zalo cho phụ huynh.
+                      </p>
                     </div>
                   ) : (
                     <div className="rounded border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-500 flex items-center gap-1.5">

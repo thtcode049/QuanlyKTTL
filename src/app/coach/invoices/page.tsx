@@ -79,6 +79,8 @@ export interface AggregatedStudentInvoice {
   status: "PENDING" | "PAID";
   invoiceIds: string[];
   zaloSentAt?: string;
+  zaloFailedAt?: string;
+  zaloFailReason?: string;
   vietQrUrl: string;
   transferContent: string;
 }
@@ -189,6 +191,7 @@ function InvoicesContent() {
   // Modal HLV Gửi Thẻ Học Phí Bằng Tool Zalo EXE
   const [zaloParentModalOpen, setZaloParentModalOpen] = useState(false);
   const [selectedStudentForParentModal, setSelectedStudentForParentModal] = useState<string | undefined>(undefined);
+  const [zaloModalInitialTab, setZaloModalInitialTab] = useState<"ALL" | "UNSENT" | "FAILED" | "SENT">("ALL");
 
   // Modal Xuất Hàng Loạt Ảnh Thẻ Học Phí (PNG / ZIP)
   const [batchExportModalOpen, setBatchExportModalOpen] = useState(false);
@@ -662,6 +665,8 @@ function InvoicesContent() {
           status: inv.status,
           invoiceIds: [inv.id],
           zaloSentAt: inv.zaloSentAt,
+          zaloFailedAt: inv.zaloFailedAt,
+          zaloFailReason: inv.zaloFailReason,
           vietQrUrl: "",
           transferContent: formatTuitionTransferContent(student.fullName, selectedMonth),
         });
@@ -676,6 +681,11 @@ function InvoicesContent() {
         }
         if (inv.zaloSentAt && (!existing.zaloSentAt || inv.zaloSentAt > existing.zaloSentAt)) {
           existing.zaloSentAt = inv.zaloSentAt;
+          delete existing.zaloFailedAt;
+          delete existing.zaloFailReason;
+        } else if (!existing.zaloSentAt && inv.zaloFailedAt && (!existing.zaloFailedAt || inv.zaloFailedAt > existing.zaloFailedAt)) {
+          existing.zaloFailedAt = inv.zaloFailedAt;
+          existing.zaloFailReason = inv.zaloFailReason;
         }
       }
     });
@@ -1156,6 +1166,7 @@ function InvoicesContent() {
           <button
             onClick={() => {
               setSelectedStudentForParentModal(undefined);
+              setZaloModalInitialTab("ALL");
               setZaloParentModalOpen(true);
             }}
             className="flex items-center gap-2 rounded bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors active:scale-95"
@@ -1342,6 +1353,71 @@ function InvoicesContent() {
           </div>
         </div>
       </div>
+
+      {/* Cảnh báo các học viên Tool Zalo gửi không thành công (cần HLV gửi thủ công) */}
+      {(() => {
+        const failedItems = isAllClasses
+          ? aggregatedInvoices
+              .filter((agg) => agg.status !== "PAID" && !agg.zaloSentAt && !!agg.zaloFailedAt)
+              .map((agg) => ({
+                studentId: agg.studentId,
+                studentName: agg.studentName,
+                parentPhone: agg.parentPhone,
+                reason: agg.zaloFailReason || "Không cho phép tìm kiếm / Không tìm thấy Zalo",
+              }))
+          : invoices
+              .filter((inv) => inv.status !== "PAID" && !inv.zaloSentAt && !!inv.zaloFailedAt)
+              .map((inv) => {
+                const st = dataStore.students.find((s) => s.id === inv.studentId);
+                return {
+                  studentId: inv.studentId,
+                  studentName: st?.fullName || "Học viên",
+                  parentPhone: st?.parentPhone || "",
+                  reason: inv.zaloFailReason || "Không cho phép tìm kiếm / Không tìm thấy Zalo",
+                };
+              });
+
+        if (failedItems.length === 0) return null;
+
+        return (
+          <div className="rounded border border-rose-300 bg-rose-50/90 p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="h-4 w-4 text-rose-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-xs font-bold text-rose-900">
+                    Tool Zalo gửi không thành công cho {failedItems.length} học viên — Cần gửi thủ công
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-rose-800/90 leading-relaxed">
+                    Một số tài khoản Zalo chặn tìm kiếm qua SĐT hoặc chưa kết bạn:{" "}
+                    <strong>
+                      {failedItems
+                        .slice(0, 5)
+                        .map((item) => item.studentName)
+                        .join(", ")}
+                      {failedItems.length > 5 ? ` và ${failedItems.length - 5} em khác` : ""}
+                    </strong>
+                    .
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedStudentForParentModal(failedItems[0]?.studentId);
+                  setZaloModalInitialTab("FAILED");
+                  setZaloParentModalOpen(true);
+                }}
+                className="inline-flex items-center justify-center gap-1.5 rounded bg-rose-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-rose-700 active:scale-95 transition-all shrink-0 cursor-pointer"
+              >
+                <AlertCircle className="h-3.5 w-3.5" />
+                <span>Xem & Gửi thủ công ({failedItems.length})</span>
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Invoices Table */}
       <div className="rounded bg-white border border-slate-100 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
@@ -1564,12 +1640,27 @@ function InvoicesContent() {
                     <button
                       onClick={() => {
                         setSelectedStudentForParentModal(agg.studentId);
+                        setZaloModalInitialTab(!agg.zaloSentAt && agg.zaloFailedAt ? "FAILED" : "ALL");
                         setZaloParentModalOpen(true);
                       }}
-                      className="flex items-center justify-center gap-1 rounded bg-emerald-50 py-1.5 text-[11px] font-semibold text-emerald-800 border border-emerald-200 active:bg-emerald-100"
+                      className={`flex items-center justify-center gap-1 rounded py-1.5 text-[11px] font-semibold border ${
+                        !agg.zaloSentAt && agg.zaloFailedAt
+                          ? "bg-rose-50 text-rose-700 border-rose-300 active:bg-rose-100"
+                          : "bg-emerald-50 text-emerald-800 border-emerald-200 active:bg-emerald-100"
+                      }`}
+                      title={!agg.zaloSentAt && agg.zaloFailedAt ? (agg.zaloFailReason || "Gửi lỗi — Cần gửi thủ công") : "Mở Tool Zalo"}
                     >
-                      <Send className="h-3.5 w-3.5 text-emerald-600" />
-                      <span>Tool Zalo</span>
+                      {!agg.zaloSentAt && agg.zaloFailedAt ? (
+                        <>
+                          <AlertCircle className="h-3.5 w-3.5 text-rose-600" />
+                          <span>Gửi lỗi</span>
+                        </>
+                      ) : (
+                        <>
+                          <Send className="h-3.5 w-3.5 text-emerald-600" />
+                          <span>{agg.zaloSentAt ? "Đã gửi" : "Tool Zalo"}</span>
+                        </>
+                      )}
                     </button>
                   </div>
                 </div>
@@ -1685,13 +1776,28 @@ function InvoicesContent() {
                       onClick={() => {
                         if (student) {
                           setSelectedStudentForParentModal(student.id);
+                          setZaloModalInitialTab(!inv.zaloSentAt && inv.zaloFailedAt ? "FAILED" : "ALL");
                           setZaloParentModalOpen(true);
                         }
                       }}
-                      className="flex items-center justify-center gap-1 rounded bg-emerald-50 py-1.5 text-[11px] font-semibold text-emerald-800 border border-emerald-200 active:bg-emerald-100"
+                      className={`flex items-center justify-center gap-1 rounded py-1.5 text-[11px] font-semibold border ${
+                        !inv.zaloSentAt && inv.zaloFailedAt
+                          ? "bg-rose-50 text-rose-700 border-rose-300 active:bg-rose-100"
+                          : "bg-emerald-50 text-emerald-800 border-emerald-200 active:bg-emerald-100"
+                      }`}
+                      title={!inv.zaloSentAt && inv.zaloFailedAt ? (inv.zaloFailReason || "Gửi lỗi — Cần gửi thủ công") : "Mở Tool Zalo"}
                     >
-                      <Send className="h-3.5 w-3.5 text-emerald-600" />
-                      <span>Tool Zalo</span>
+                      {!inv.zaloSentAt && inv.zaloFailedAt ? (
+                        <>
+                          <AlertCircle className="h-3.5 w-3.5 text-rose-600" />
+                          <span>Gửi lỗi</span>
+                        </>
+                      ) : (
+                        <>
+                          <Send className="h-3.5 w-3.5 text-emerald-600" />
+                          <span>{inv.zaloSentAt ? "Đã gửi" : "Tool Zalo"}</span>
+                        </>
+                      )}
                     </button>
                   </div>
                 </div>
@@ -1992,16 +2098,21 @@ function InvoicesContent() {
                           <button
                             onClick={() => {
                               setSelectedStudentForParentModal(agg.studentId);
+                              setZaloModalInitialTab(!agg.zaloSentAt && agg.zaloFailedAt ? "FAILED" : "ALL");
                               setZaloParentModalOpen(true);
                             }}
                             className={`flex items-center gap-1 rounded px-2 py-1 text-[10.5px] font-bold shadow-xs transition-all active:scale-95 ${
                               agg.zaloSentAt
                                 ? "bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-100"
+                                : agg.zaloFailedAt
+                                ? "bg-rose-50 text-rose-700 border border-rose-300 hover:bg-rose-100"
                                 : "bg-emerald-600 text-white hover:bg-emerald-700"
                             }`}
                             title={
                               agg.zaloSentAt
                                 ? `Đã gửi qua Tool lúc ${new Date(agg.zaloSentAt).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}. Bấm để xem.`
+                                : agg.zaloFailedAt
+                                ? `Tool Zalo gửi lỗi: ${agg.zaloFailReason || "Không tìm thấy / chặn tìm kiếm SĐT"}. Bấm để gửi thủ công.`
                                 : "Mở Tool Zalo để gửi thẻ học phí tổng hợp cho phụ huynh em này"
                             }
                           >
@@ -2009,6 +2120,11 @@ function InvoicesContent() {
                               <>
                                 <Check className="h-3 w-3 text-emerald-600" />
                                 <span>Đã gửi</span>
+                              </>
+                            ) : agg.zaloFailedAt ? (
+                              <>
+                                <AlertCircle className="h-3 w-3 text-rose-600" />
+                                <span>Gửi lỗi</span>
                               </>
                             ) : (
                               <>
@@ -2299,17 +2415,22 @@ function InvoicesContent() {
                             onClick={() => {
                               if (student) {
                                 setSelectedStudentForParentModal(student.id);
+                                setZaloModalInitialTab(!inv.zaloSentAt && inv.zaloFailedAt ? "FAILED" : "ALL");
                                 setZaloParentModalOpen(true);
                               }
                             }}
                             className={`flex items-center gap-1.5 rounded-lg px-2 py-1 text-[10.5px] font-bold shadow-xs transition-all active:scale-95 ${
                               inv.zaloSentAt
                                 ? "bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-100"
+                                : inv.zaloFailedAt
+                                ? "bg-rose-50 text-rose-700 border border-rose-300 hover:bg-rose-100"
                                 : "bg-emerald-600 text-white hover:bg-emerald-700"
                             }`}
                             title={
                               inv.zaloSentAt
                                 ? `Đã gửi qua Tool lúc ${new Date(inv.zaloSentAt).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}. Bấm để xem.`
+                                : inv.zaloFailedAt
+                                ? `Tool Zalo gửi lỗi: ${inv.zaloFailReason || "Không tìm thấy / chặn tìm kiếm SĐT"}. Bấm để gửi thủ công.`
                                 : "Mở Tool Zalo để gửi thẻ học phí cho phụ huynh em này"
                             }
                           >
@@ -2317,6 +2438,11 @@ function InvoicesContent() {
                               <>
                                 <Check className="h-3 w-3 text-emerald-600" />
                                 <span>Đã gửi Tool</span>
+                              </>
+                            ) : inv.zaloFailedAt ? (
+                              <>
+                                <AlertCircle className="h-3 w-3 text-rose-600" />
+                                <span>Gửi lỗi</span>
                               </>
                             ) : (
                               <>
@@ -2432,6 +2558,7 @@ function InvoicesContent() {
             const st = dataStore.students.find((s) => s.code === activeReceiptData.studentCode);
             setSelectedStudentForParentModal(st?.id);
           }
+          setZaloModalInitialTab("ALL");
           setZaloParentModalOpen(true);
         }}
       />
@@ -2483,6 +2610,7 @@ function InvoicesContent() {
         month={selectedMonth}
         year={selectedYear}
         initialStudentId={selectedStudentForParentModal}
+        initialFilterTab={zaloModalInitialTab}
         onSentSuccess={reloadInvoices}
         students={
           isAllClasses
@@ -2522,6 +2650,8 @@ function InvoicesContent() {
                   totalAmount: agg.totalAmount,
                   status: agg.status,
                   zaloSentAt: agg.zaloSentAt,
+                  zaloFailedAt: agg.zaloFailedAt,
+                  zaloFailReason: agg.zaloFailReason,
                   transferContent: agg.transferContent,
                   vietQrUrl: agg.vietQrUrl,
                   bankName: dataStore.bankConfig.bankName,
@@ -2566,6 +2696,8 @@ function InvoicesContent() {
                     totalAmount: cardData?.totalAmount ?? inv.totalAmount,
                     status: inv.status,
                     zaloSentAt: inv.zaloSentAt,
+                    zaloFailedAt: inv.zaloFailedAt,
+                    zaloFailReason: inv.zaloFailReason,
                     transferContent: cardData?.transferContent || formatTuitionTransferContent(student?.fullName, selectedMonth),
                     vietQrUrl: cardData?.vietQrUrl || "",
                     bankName: cardData?.bankName || dataStore.bankConfig.bankName,

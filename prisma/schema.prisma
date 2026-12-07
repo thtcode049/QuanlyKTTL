@@ -155,6 +155,8 @@ model MonthlyInvoice {
   totalAmount     Float         // tuitionAmount + surchargeAmount
   status          InvoiceStatus @default(PENDING)
   zaloSentAt      DateTime?
+  zaloFailedAt    DateTime?     // Thời điểm Tool Zalo gửi thất bại (không tìm thấy / chặn tìm kiếm SĐT)
+  zaloFailReason  String?       // Lý do Tool Zalo gửi thất bại để HLV gửi thủ công
   vietQrUrl       String?
   createdAt       DateTime      @default(now())
 }
