@@ -174,8 +174,8 @@ export default function ZaloParentSenderModal({
         return;
       }
     }
-    if (!selectedStudent && students.length > 0) {
-      setSelectedStudent(students[0]);
+    if (!selectedStudent || !students.some((s) => s.studentId === selectedStudent.studentId)) {
+      setSelectedStudent(students[0] || null);
     }
   }, [initialStudentId, students]);
 
@@ -288,10 +288,10 @@ export default function ZaloParentSenderModal({
     if (onSentSuccess) onSentSuccess();
   };
 
-  // Xuất file JSON dữ liệu học phí để nạp vào Tool Zalo
+  // Xuất file JSON dữ liệu học phí để nạp vào Tool Zalo (chỉ gồm học viên chưa đóng học phí)
   const exportInvoicesJsonForTool = () => {
     const billableStudents = students.filter(
-      (st) => st.presentCount > 0 || st.totalAmount > 0
+      (st) => st.status !== "PAID" && (st.presentCount > 0 || st.totalAmount > 0)
     );
     const exportBundle = {
       version: "2.2.1",

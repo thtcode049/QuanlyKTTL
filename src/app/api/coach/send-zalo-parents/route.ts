@@ -64,7 +64,11 @@ export async function GET(req: NextRequest) {
             ? ({ id: "all", name: "Tất cả cơ sở" } as any)
             : dataStore.branches.find((b) => b.id === targetClass?.branchId);
           const invoices = dataStore.invoices.filter(
-            (inv) => (isAll || inv.classId === classId) && inv.month === month && inv.year === year
+            (inv) =>
+              (isAll || inv.classId === classId) &&
+              inv.month === month &&
+              inv.year === year &&
+              inv.status !== "PAID"
           );
 
           let studentsList: any[] = [];
@@ -354,7 +358,11 @@ export async function GET(req: NextRequest) {
     : dataStore.branches.find((b) => b.id === targetClass?.branchId);
 
   const invoices = dataStore.invoices.filter(
-    (inv) => (isAll || inv.classId === classId) && inv.month === month && inv.year === year
+    (inv) =>
+      (isAll || inv.classId === classId) &&
+      inv.month === month &&
+      inv.year === year &&
+      inv.status !== "PAID"
   );
 
   let studentsList: any[] = [];

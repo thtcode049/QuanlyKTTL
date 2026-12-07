@@ -35,6 +35,7 @@ import {
   resolveCanonicalCoachId,
   getCoachClasses,
   getClassBranchName,
+  generateNextStudentCode,
 } from "@/lib/data-store";
 import { formatCurrencyVND } from "@/lib/vietqr";
 import { getStudentAvatarUrl } from "@/lib/chess-avatars";
@@ -246,7 +247,7 @@ export default function CoachClassesPage() {
     e.preventDefault();
     if (!newStudentName.trim()) return;
 
-    const newCode = `HS${(dataStore.students.length + 1).toString().padStart(3, "0")}`;
+    const newCode = generateNextStudentCode(dataStore.students.map((s) => s.code));
     const newStudent: StudentData = {
       id: `std-${Date.now()}`,
       code: newCode,

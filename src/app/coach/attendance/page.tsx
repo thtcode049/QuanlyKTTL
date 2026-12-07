@@ -51,6 +51,7 @@ import {
   hasUsedFreeTrial,
   TRIAL_NOTE_TAG,
   matchesMonthYear,
+  generateNextStudentCode,
 } from "@/lib/data-store";
 import {
   formatLocalDate,
@@ -779,12 +780,13 @@ function AttendanceContent() {
 
     const birthYear = Number(newStudentForm.birthYear) || 2018;
     const customFee = newStudentForm.customFee.trim() ? parseFloat(newStudentForm.customFee) : undefined;
+    const generatedCode = generateNextStudentCode(dataStore.students.map((s) => s.code));
 
     if (addTab === "MAKEUP") {
       // Tạo học sinh mới và CHỈ gán vào buổi học bù này (không đưa vào classIds của lớp)
       const newStudent: StudentData = {
         id: `std-${Date.now()}`,
-        code: `HS${String(birthYear).slice(-2)}`,
+        code: generatedCode,
         fullName: newStudentForm.fullName.trim(),
         birthYear,
         parentName: newStudentForm.parentName.trim() || "Phụ huynh",
@@ -822,7 +824,7 @@ function AttendanceContent() {
       // Tạo học sinh học thử mới: chưa đưa vào classIds chính thức của lớp, đánh dấu status = TRIAL
       const newStudent: StudentData = {
         id: `std-${Date.now()}`,
-        code: `HS${String(birthYear).slice(-2)}`,
+        code: generatedCode,
         fullName: newStudentForm.fullName.trim(),
         birthYear,
         parentName: newStudentForm.parentName.trim() || "Phụ huynh",
@@ -860,7 +862,7 @@ function AttendanceContent() {
       // Tạo học sinh mới và thêm CHÍNH THỨC vào lớp
       const newStudent: StudentData = {
         id: `std-${Date.now()}`,
-        code: `HS${String(birthYear).slice(-2)}`,
+        code: generatedCode,
         fullName: newStudentForm.fullName.trim(),
         birthYear,
         parentName: newStudentForm.parentName.trim() || "Phụ huynh",

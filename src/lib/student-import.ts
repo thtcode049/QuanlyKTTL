@@ -1,5 +1,5 @@
 import * as XLSX from "xlsx";
-import { StudentData, ClassroomData } from "@/lib/data-store";
+import { StudentData, ClassroomData, getNextStudentCodeNumber } from "@/lib/data-store";
 
 export interface ParsedStudentRow {
   index: number;
@@ -405,7 +405,7 @@ export function parseMatrixToStudents(
   );
 
   const existingCodes = existingStudents.map((s) => s.code).filter(Boolean);
-  let nextCodeNum = existingStudents.length + 1;
+  let nextCodeNum = getNextStudentCodeNumber(existingCodes);
 
   const parsedRows: ParsedStudentRow[] = [];
 

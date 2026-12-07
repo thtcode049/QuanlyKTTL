@@ -78,6 +78,8 @@ interface StudentProfileModalProps {
   onClose: () => void;
   onUpdate: (updatedStudent: StudentData) => void;
   currentClass?: ClassroomData;
+  initialEditMode?: boolean;
+  initialShowAvatarPicker?: boolean;
 }
 
 export const StudentProfileModal: React.FC<StudentProfileModalProps> = ({
@@ -86,15 +88,18 @@ export const StudentProfileModal: React.FC<StudentProfileModalProps> = ({
   onClose,
   onUpdate,
   currentClass,
+  initialEditMode = false,
+  initialShowAvatarPicker = false,
 }) => {
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [copiedPhone, setCopiedPhone] = useState(false);
-  const [isEditing, setIsEditing] = useState(false);
-  const [showAvatarPicker, setShowAvatarPicker] = useState(false);
+  const [isEditing, setIsEditing] = useState(initialEditMode);
+  const [showAvatarPicker, setShowAvatarPicker] = useState(initialShowAvatarPicker);
 
   // Form states when editing
+  const [code, setCode] = useState("");
   const [fullName, setFullName] = useState("");
   const [birthYear, setBirthYear] = useState<number | string>(2018);
   const [gender, setGender] = useState<"Nam" | "Nữ" | "">("Nam");
@@ -107,7 +112,8 @@ export const StudentProfileModal: React.FC<StudentProfileModalProps> = ({
 
   // Sync state whenever student changes or modal opens
   React.useEffect(() => {
-    if (student) {
+    if (student && isOpen) {
+      setCode(student.code || "");
       setFullName(student.fullName || "");
       setBirthYear(student.birthYear ?? "");
       setGender(student.gender || "");
@@ -117,10 +123,10 @@ export const StudentProfileModal: React.FC<StudentProfileModalProps> = ({
       setNotes(student.notes || "");
       setCustomFee(student.customFeePerSession ? String(student.customFeePerSession) : "");
       setAvatar(student.avatar || "");
-      setIsEditing(false);
-      setShowAvatarPicker(false);
+      setIsEditing(Boolean(initialEditMode));
+      setShowAvatarPicker(Boolean(initialShowAvatarPicker));
     }
-  }, [student, isOpen]);
+  }, [student, isOpen, initialEditMode, initialShowAvatarPicker]);
 
   if (!isOpen || !student) return null;
 
@@ -167,6 +173,7 @@ export const StudentProfileModal: React.FC<StudentProfileModalProps> = ({
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     const updatedData: Partial<StudentData> = {
+      code: code.trim() || student.code,
       fullName: fullName.trim(),
       birthYear: birthYear !== "" ? Number(birthYear) : undefined,
       gender: (gender as "Nam" | "Nữ" | "") || undefined,
@@ -177,7 +184,7 @@ export const StudentProfileModal: React.FC<StudentProfileModalProps> = ({
       address: address.trim(),
       notes: notes.trim(),
       avatar,
-      customFeePerSession: customFee.trim() ? Number(customFee) : undefined,
+      customFeePerSession: customFee.trim() ? Number(customFee) : null,
     };
 
     const updated = await dataStore.updateStudent(student.id, updatedData);
@@ -405,6 +412,17 @@ export const StudentProfileModal: React.FC<StudentProfileModalProps> = ({
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     className="mt-1 w-full rounded border border-slate-300 p-2 text-xs focus:border-brand-primary focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700">Mã học viên</label>
+                  <input
+                    type="text"
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                    placeholder="VD: HS001"
+                    className="mt-1 w-full rounded border border-slate-200 p-2 text-xs font-mono focus:border-brand-primary focus:outline-none"
                   />
                 </div>
 

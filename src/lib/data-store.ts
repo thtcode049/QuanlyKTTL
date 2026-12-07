@@ -62,6 +62,45 @@ export function matchesMonthYear(
   return d.getMonth() + 1 === month && d.getFullYear() === year;
 }
 
+/**
+ * Tìm số thứ tự mã học viên chuẩn (HS001, HS002, ...) lớn nhất hiện có.
+ * Bỏ qua các mã 2 chữ số cũ theo năm sinh (VD: HS18, HS19).
+ */
+export function getNextStudentCodeNumber(
+  existingCodes: Iterable<string | null | undefined>
+): number {
+  let maxNum = 0;
+  for (const raw of existingCodes) {
+    if (!raw) continue;
+    const trimmed = String(raw).trim();
+    const m = trimmed.match(/^HS(\d{3,})$/i);
+    if (m) {
+      const n = parseInt(m[1], 10);
+      if (n > maxNum) maxNum = n;
+    }
+  }
+  return maxNum + 1;
+}
+
+/**
+ * Sinh mã học viên mới duy nhất dạng HS001, HS002, ... không bao giờ trùng với danh sách hiện có.
+ */
+export function generateNextStudentCode(
+  existingCodes: Iterable<string | null | undefined>
+): string {
+  const used = new Set<string>();
+  for (const raw of existingCodes) {
+    if (raw) used.add(String(raw).trim().toUpperCase());
+  }
+  let nextNum = getNextStudentCodeNumber(used);
+  let candidate = `HS${String(nextNum).padStart(3, "0")}`;
+  while (used.has(candidate)) {
+    nextNum += 1;
+    candidate = `HS${String(nextNum).padStart(3, "0")}`;
+  }
+  return candidate;
+}
+
 // Danh mục các đầu sách tiêu chuẩn của CLB KTTL và đơn giá mặc định
 export const STANDARD_BOOKS = [
   { title: "Từng bước Từng bước tập 1", price: 60000 },

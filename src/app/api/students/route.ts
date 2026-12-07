@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { generateNextStudentCode } from "@/lib/data-store";
+
+export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   try {
@@ -21,7 +24,7 @@ export async function GET(request: Request) {
 
     const data = students.map((s) => ({
       id: s.id,
-      code: s.code || (s.birthYear ? `HS${String(s.birthYear).slice(-2)}` : "HS00"),
+      code: s.code || "",
       fullName: s.fullName,
       birthYear: s.birthYear ?? undefined,
       gender: s.gender || "",
@@ -75,9 +78,19 @@ export async function POST(request: Request) {
 
     const cleanPhone = String(parentPhone || "").trim();
     const parsedBirthYear = birthYear ? parseInt(String(birthYear)) : null;
-    const computedCode = code
-      ? String(code).trim()
-      : (parsedBirthYear ? `HS${String(parsedBirthYear).slice(-2)}` : "HS00");
+
+    // Luôn bảo đảm mã học viên là duy nhất, không trùng và không dùng mã 2 chữ số theo năm sinh (như HS18)
+    const allExistingCodes = await prisma.student.findMany({ select: { code: true } });
+    const existingCodeList = allExistingCodes.map((s) => s.code);
+    const existingCodeSet = new Set(
+      existingCodeList.filter(Boolean).map((c) => String(c).trim().toUpperCase())
+    );
+    const rawCode = code ? String(code).trim() : "";
+    const isLegacyTwoDigitCode = /^HS\d{2}$/i.test(rawCode);
+    const computedCode =
+      rawCode && !isLegacyTwoDigitCode && !existingCodeSet.has(rawCode.toUpperCase())
+        ? rawCode
+        : generateNextStudentCode(existingCodeList);
 
     const newStudent = await prisma.student.create({
       data: {

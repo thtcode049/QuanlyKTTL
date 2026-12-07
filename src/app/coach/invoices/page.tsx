@@ -2486,7 +2486,9 @@ function InvoicesContent() {
         onSentSuccess={reloadInvoices}
         students={
           isAllClasses
-            ? aggregatedInvoices.map((agg) => {
+            ? aggregatedInvoices
+                .filter((agg) => agg.status !== "PAID")
+                .map((agg) => {
                 const activeClassItems = agg.classItems.filter((c) => c.presentCount > 0);
                 const primaryClass = activeClassItems[0] || agg.classItems[0];
                 const classNames = activeClassItems.map((c) => c.className).join(", ");
@@ -2536,7 +2538,7 @@ function InvoicesContent() {
                 };
               })
             : invoices
-                .filter((inv) => inv.presentCount > 0 || inv.totalAmount > 0)
+                .filter((inv) => inv.status !== "PAID" && (inv.presentCount > 0 || inv.totalAmount > 0))
                 .map((inv) => {
                   const student = dataStore.students.find((s) => s.id === inv.studentId);
                   const cardData = student

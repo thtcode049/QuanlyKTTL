@@ -21,7 +21,7 @@ import {
   UserPlus,
 } from "lucide-react";
 import confetti from "canvas-confetti";
-import { ClassroomData, StudentData, dataStore } from "@/lib/data-store";
+import { ClassroomData, StudentData, dataStore, getNextStudentCodeNumber } from "@/lib/data-store";
 import {
   downloadStudentImportTemplate,
   EditableStudentRow,
@@ -526,7 +526,7 @@ export const BatchImportStudentsModal: React.FC<BatchImportStudentsModalProps> =
   ) => {
     setIsSubmitting(true);
     try {
-      let nextCodeNum = dataStore.students.length + 1;
+      let nextCodeNum = getNextStudentCodeNumber(dataStore.students.map((s) => s.code));
       const resolutionMap = new Map<number, DuplicateResolution>();
       resolutions.forEach((res) => {
         resolutionMap.set(res.rowIndex, res);

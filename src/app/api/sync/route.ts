@@ -79,7 +79,7 @@ export async function GET(request: Request) {
 
     const formattedStudents = students.map((s) => ({
       id: s.id,
-      code: s.code || (s.birthYear ? `HS${String(s.birthYear).slice(-2)}` : "HS00"),
+      code: s.code || "",
       fullName: s.fullName,
       birthYear: s.birthYear,
       gender: (s.gender as any) || "Nam",

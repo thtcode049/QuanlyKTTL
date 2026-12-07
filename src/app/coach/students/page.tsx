@@ -129,8 +129,27 @@ export default function StudentsDirectoryPage() {
     return matchSearch && matchClass && matchLevel;
   });
 
+  const [profileInitialEditMode, setProfileInitialEditMode] = useState(false);
+  const [profileInitialAvatarPicker, setProfileInitialAvatarPicker] = useState(false);
+
   const handleOpenProfile = (student: StudentData) => {
     setSelectedStudent(student);
+    setProfileInitialEditMode(false);
+    setProfileInitialAvatarPicker(false);
+    setIsProfileOpen(true);
+  };
+
+  const handleQuickEdit = (student: StudentData) => {
+    setSelectedStudent(student);
+    setProfileInitialEditMode(true);
+    setProfileInitialAvatarPicker(false);
+    setIsProfileOpen(true);
+  };
+
+  const handleChangeAvatar = (student: StudentData) => {
+    setSelectedStudent(student);
+    setProfileInitialEditMode(false);
+    setProfileInitialAvatarPicker(true);
     setIsProfileOpen(true);
   };
 
@@ -565,6 +584,8 @@ export default function StudentsDirectoryPage() {
           onClose={() => setIsProfileOpen(false)}
           onUpdate={handleStudentUpdated}
           currentClass={coachClasses.find((c) => selectedStudent.classIds.includes(c.id))}
+          initialEditMode={profileInitialEditMode}
+          initialShowAvatarPicker={profileInitialAvatarPicker}
         />
       )}
 
@@ -576,8 +597,8 @@ export default function StudentsDirectoryPage() {
           isOpen={isContextMenuOpen}
           onClose={() => setIsContextMenuOpen(false)}
           onViewProfile={handleOpenProfile}
-          onStartInlineEdit={() => {}}
-          onChangeAvatar={() => handleOpenProfile(contextMenuStudent)}
+          onStartInlineEdit={handleQuickEdit}
+          onChangeAvatar={handleChangeAvatar}
           onSetCustomFee={handleSetCustomFee}
           onRemoveFromClass={handleRemoveStudent}
         />
