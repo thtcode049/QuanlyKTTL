@@ -40,7 +40,7 @@ import {
   getCoachClasses,
   getClassBranchName,
   isPaidPresentRecord,
-  getCurrentMonthYear,
+  getPreviousMonthYear,
   getSelectableYears,
 } from "@/lib/data-store";
 import { formatCurrencyVND, generateVietQrUrl, formatTuitionTransferContent } from "@/lib/vietqr";
@@ -89,8 +89,8 @@ function InvoicesContent() {
   const [currentCoachId, setCurrentCoachId] = useState<string>("");
   const [classes, setClasses] = useState<ClassroomData[]>([]);
   const [selectedClassId, setSelectedClassId] = useState<string>("");
-  const [selectedMonth, setSelectedMonth] = useState<number>(() => getCurrentMonthYear().month);
-  const [selectedYear, setSelectedYear] = useState<number>(() => getCurrentMonthYear().year);
+  const [selectedMonth, setSelectedMonth] = useState<number>(() => getPreviousMonthYear().month);
+  const [selectedYear, setSelectedYear] = useState<number>(() => getPreviousMonthYear().year);
   const [invoices, setInvoices] = useState<MonthlyInvoiceData[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
 
@@ -512,21 +512,32 @@ function InvoicesContent() {
     const inv = dataStore.invoices.find((i) => i.id === invoiceId);
     if (inv) {
       const nextStatus = inv.status === "PAID" ? "PENDING" : "PAID";
+      const payload = {
+        invoiceId: inv.id,
+        classId: inv.classId,
+        studentId: inv.studentId,
+        month: inv.month,
+        year: inv.year,
+        status: nextStatus,
+        presentCount: inv.presentCount,
+        feePerSession: inv.feePerSession,
+        tuitionAmount: inv.tuitionAmount,
+        surchargeAmount: inv.surchargeAmount,
+        surcharges: inv.surcharges,
+        totalAmount: inv.totalAmount,
+      };
       dataStore.updateInvoiceStatus(invoiceId, nextStatus);
       reloadInvoices();
       try {
-        await fetch("/api/invoices", {
+        const res = await fetch("/api/invoices", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            invoiceId: inv.id,
-            classId: inv.classId,
-            studentId: inv.studentId,
-            month: inv.month,
-            year: inv.year,
-            status: nextStatus,
-          }),
+          body: JSON.stringify(payload),
         });
+        const json = await res.json().catch(() => null);
+        if (!res.ok || json?.dbSaved === false) {
+          console.warn("Cảnh báo lưu trạng thái thanh toán lên DB:", json);
+        }
       } catch (err) {
         console.warn("Lỗi lưu trạng thái thanh toán:", err);
       }
@@ -536,25 +547,37 @@ function InvoicesContent() {
   // Toggle trạng thái Đã thanh toán cho toàn bộ hóa đơn của học sinh gộp
   const toggleAggregatedPaymentStatus = async (agg: AggregatedStudentInvoice) => {
     const nextStatus = agg.status === "PAID" ? "PENDING" : "PAID";
+    const payloads = agg.invoiceIds
+      .map((id) => dataStore.invoices.find((i) => i.id === id))
+      .filter((inv): inv is MonthlyInvoiceData => Boolean(inv))
+      .map((inv) => ({
+        invoiceId: inv.id,
+        classId: inv.classId,
+        studentId: inv.studentId,
+        month: inv.month,
+        year: inv.year,
+        status: nextStatus,
+        presentCount: inv.presentCount,
+        feePerSession: inv.feePerSession,
+        tuitionAmount: inv.tuitionAmount,
+        surchargeAmount: inv.surchargeAmount,
+        surcharges: inv.surcharges,
+        totalAmount: inv.totalAmount,
+      }));
     dataStore.updateInvoicesStatus(agg.invoiceIds, nextStatus);
     reloadInvoices();
     try {
       await Promise.all(
-        agg.invoiceIds.map(async (id) => {
-          const inv = dataStore.invoices.find((i) => i.id === id);
-          if (!inv) return;
-          return fetch("/api/invoices", {
+        payloads.map(async (payload) => {
+          const res = await fetch("/api/invoices", {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              invoiceId: inv.id,
-              classId: inv.classId,
-              studentId: inv.studentId,
-              month: inv.month,
-              year: inv.year,
-              status: nextStatus,
-            }),
+            body: JSON.stringify(payload),
           });
+          const json = await res.json().catch(() => null);
+          if (!res.ok || json?.dbSaved === false) {
+            console.warn("Cảnh báo lưu trạng thái thanh toán gộp lên DB:", json);
+          }
         })
       );
     } catch (err) {

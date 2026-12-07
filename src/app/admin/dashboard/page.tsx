@@ -28,7 +28,7 @@ import {
   ClassroomData,
   MonthlyInvoiceData,
   resolveCanonicalCoachId,
-  getCurrentMonthYear,
+  getPreviousMonthYear,
   getSelectableYears,
   matchesMonthYear,
 } from "@/lib/data-store";
@@ -36,8 +36,8 @@ import { formatCurrencyVND } from "@/lib/vietqr";
 
 export default function AdminDashboardPage() {
   const [selectedBranchId, setSelectedBranchId] = useState<string>("ALL");
-  const [month, setMonth] = useState<number>(() => getCurrentMonthYear().month);
-  const [year, setYear] = useState<number>(() => getCurrentMonthYear().year);
+  const [month, setMonth] = useState<number>(() => getPreviousMonthYear().month);
+  const [year, setYear] = useState<number>(() => getPreviousMonthYear().year);
   const [invoices, setInvoices] = useState<MonthlyInvoiceData[]>([]);
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [syncTick, setSyncTick] = useState(0);
@@ -134,12 +134,36 @@ export default function AdminDashboardPage() {
       ? Math.round((totalPresentRecords / totalSessionRecords) * 100)
       : 0;
 
-  // 1-Click toggle trạng thái thanh toán
-  const togglePaymentStatus = (invId: string) => {
+  // 1-Click toggle trạng thái thanh toán (đồng bộ DB)
+  const togglePaymentStatus = async (invId: string) => {
     const inv = dataStore.invoices.find((i) => i.id === invId);
     if (inv) {
-      dataStore.updateInvoiceStatus(inv.id, inv.status === "PAID" ? "PENDING" : "PAID");
+      const nextStatus = inv.status === "PAID" ? "PENDING" : "PAID";
+      const payload = {
+        invoiceId: inv.id,
+        classId: inv.classId,
+        studentId: inv.studentId,
+        month: inv.month,
+        year: inv.year,
+        status: nextStatus,
+        presentCount: inv.presentCount,
+        feePerSession: inv.feePerSession,
+        tuitionAmount: inv.tuitionAmount,
+        surchargeAmount: inv.surchargeAmount,
+        surcharges: inv.surcharges,
+        totalAmount: inv.totalAmount,
+      };
+      dataStore.updateInvoiceStatus(inv.id, nextStatus);
       refreshInvoices();
+      try {
+        await fetch("/api/invoices", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+      } catch (err) {
+        console.warn("Lỗi đồng bộ trạng thái thanh toán lên DB:", err);
+      }
     }
   };
 

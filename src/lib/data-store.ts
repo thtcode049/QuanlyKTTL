@@ -18,6 +18,18 @@ export function getCurrentMonthYear(): { month: number; year: number } {
 }
 
 /**
+ * Lấy tháng (1-12) và năm của tháng trước theo giờ địa phương (tự động lùi năm khi đang ở tháng 1).
+ */
+export function getPreviousMonthYear(): { month: number; year: number } {
+  const now = new Date();
+  const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  return {
+    month: prev.getMonth() + 1,
+    year: prev.getFullYear(),
+  };
+}
+
+/**
  * Danh sách các năm hiển thị trong bộ lọc thống kê (luôn bao gồm năm hiện tại, năm đang chọn và ít nhất từ 2025).
  */
 export function getSelectableYears(selectedYear?: number): number[] {
@@ -541,11 +553,11 @@ class InMemoryDataStore {
   public invoices: MonthlyInvoiceData[] = [];
   public cachedInvoiceStatuses: Record<string, "PENDING" | "PAID"> = {};
   public cachedZaloSentAt: Record<string, string> = {};
-  private lastCalculatedMonth: number = getCurrentMonthYear().month;
-  private lastCalculatedYear: number = getCurrentMonthYear().year;
+  private lastCalculatedMonth: number = getPreviousMonthYear().month;
+  private lastCalculatedYear: number = getPreviousMonthYear().year;
 
   constructor() {
-    const { month, year } = getCurrentMonthYear();
+    const { month, year } = getPreviousMonthYear();
     this.lastCalculatedMonth = month;
     this.lastCalculatedYear = year;
     this.normalizeCoachData();
@@ -562,7 +574,7 @@ class InMemoryDataStore {
   public saveToLocalStorage() {
     if (typeof window === "undefined") return;
     try {
-      const zaloSentMap: Record<string, string> = {};
+      const zaloSentMap: Record<string, string> = { ...this.cachedZaloSentAt };
       const invoiceStatusMap: Record<string, "PENDING" | "PAID"> = { ...this.cachedInvoiceStatuses };
       this.invoices.forEach((inv) => {
         if (inv.zaloSentAt) {
@@ -895,7 +907,7 @@ class InMemoryDataStore {
   public async syncWithDatabase(): Promise<boolean> {
     try {
       if (typeof window === "undefined") return false;
-      const res = await fetch("/api/sync");
+      const res = await fetch("/api/sync", { cache: "no-store" });
       if (!res.ok) return false;
       const json = await res.json();
       if (json.success && json.data) {
@@ -940,10 +952,23 @@ class InMemoryDataStore {
           json.data.invoices.forEach((inv: any) => {
             const composite = `${inv.classId}_${inv.studentId}_${inv.month}_${inv.year}`;
             const studentMonth = `${inv.studentId}_${inv.month}_${inv.year}`;
+            const localMatch = this.invoices.find(
+              (localInv) =>
+                localInv.classId === inv.classId &&
+                localInv.studentId === inv.studentId &&
+                localInv.month === inv.month &&
+                localInv.year === inv.year
+            );
             if (inv.status) {
               this.cachedInvoiceStatuses[composite] = inv.status;
               this.cachedInvoiceStatuses[inv.id] = inv.status;
-              this.cachedInvoiceStatuses[studentMonth] = inv.status;
+              if (localMatch) {
+                localMatch.status = inv.status;
+                this.cachedInvoiceStatuses[localMatch.id] = inv.status;
+              }
+              if (!this.cachedInvoiceStatuses[studentMonth]) {
+                this.cachedInvoiceStatuses[studentMonth] = inv.status;
+              }
             }
             if (inv.zaloSentAt) {
               const isoSent =
@@ -952,6 +977,10 @@ class InMemoryDataStore {
                   : new Date(inv.zaloSentAt).toISOString();
               this.cachedZaloSentAt[composite] = isoSent;
               this.cachedZaloSentAt[inv.id] = isoSent;
+              if (localMatch) {
+                localMatch.zaloSentAt = isoSent;
+                this.cachedZaloSentAt[localMatch.id] = isoSent;
+              }
               this.cachedZaloSentAt[studentMonth] = isoSent;
             }
           });
@@ -1417,24 +1446,24 @@ class InMemoryDataStore {
         const paddedMonth = month.toString().padStart(2, "0");
         const invoiceCode = `HP-${year}${paddedMonth}-${student.code}`;
 
-        // Kiểm tra xem đã có hóa đơn cũ hoặc trạng thái đã lưu để giữ trạng thái thanh toán
+        // Kiểm tra xem đã có hóa đơn cũ hoặc trạng thái đã đồng bộ từ DB/cache để giữ trạng thái thanh toán mới nhất
         const existing = this.invoices.find(
           (inv) => inv.classId === cls.id && inv.studentId === student.id && inv.month === month && inv.year === year
         );
         const compositeKey = `${cls.id}_${student.id}_${month}_${year}`;
         const studentMonthKey = `${student.id}_${month}_${year}`;
         const savedStatus =
-          existing?.status ||
           this.cachedInvoiceStatuses[compositeKey] ||
           (existing?.id ? this.cachedInvoiceStatuses[existing.id] : undefined) ||
+          existing?.status ||
           this.cachedInvoiceStatuses[studentMonthKey];
 
         // Mặc định ban đầu là "PENDING" (nếu học bổng 100% tổng 0đ thì mặc định "PAID")
         const status: "PENDING" | "PAID" = savedStatus || (totalAmount === 0 ? "PAID" : "PENDING");
         const savedSentAt =
-          existing?.zaloSentAt ||
           this.cachedZaloSentAt[compositeKey] ||
           (existing?.id ? this.cachedZaloSentAt[existing.id] : undefined) ||
+          existing?.zaloSentAt ||
           this.cachedZaloSentAt[studentMonthKey];
 
         newInvoices.push({

@@ -21,7 +21,7 @@ import {
   resolveCanonicalCoachId,
   getCoachClasses,
   getCoachStudents,
-  getCurrentMonthYear,
+  getPreviousMonthYear,
 } from "@/lib/data-store";
 import { getStudentAvatarUrl } from "@/lib/chess-avatars";
 import EvaluationStars from "@/components/evaluation-stars";
@@ -32,8 +32,8 @@ export default function CoachEvaluationsPage() {
   const [students, setStudents] = useState<StudentData[]>([]);
   const [selectedStudentId, setSelectedStudentId] = useState<string>("");
   const [searchTerm, setSearchTerm] = useState("");
-  const [month, setMonth] = useState<number>(() => getCurrentMonthYear().month);
-  const [year, setYear] = useState<number>(() => getCurrentMonthYear().year);
+  const [month, setMonth] = useState<number>(() => getPreviousMonthYear().month);
+  const [year, setYear] = useState<number>(() => getPreviousMonthYear().year);
   const [saveSuccess, setSaveSuccess] = useState(false);
 
   // Tải danh sách học viên của riêng HLV hiện tại (đồng bộ từ Supabase)

@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 
+export const dynamic = "force-dynamic";
+
 export async function GET(request: Request) {
   try {
     const [branches, users, classes, students, sessions, invoices] = await Promise.all([
@@ -116,17 +118,24 @@ export async function GET(request: Request) {
       })),
     }));
 
-    return NextResponse.json({
-      success: true,
-      data: {
-        branches,
-        users,
-        classes: formattedClasses,
-        students: formattedStudents,
-        sessions: formattedSessions,
-        invoices,
+    return NextResponse.json(
+      {
+        success: true,
+        data: {
+          branches,
+          users,
+          classes: formattedClasses,
+          students: formattedStudents,
+          sessions: formattedSessions,
+          invoices,
+        },
       },
-    });
+      {
+        headers: {
+          "Cache-Control": "no-store, no-cache, must-revalidate",
+        },
+      }
+    );
   } catch (error: any) {
     console.error("Lỗi lấy dữ liệu đồng bộ từ Supabase:", error);
     return NextResponse.json(

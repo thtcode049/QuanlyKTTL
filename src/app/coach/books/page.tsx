@@ -29,7 +29,7 @@ import {
   STANDARD_BOOKS,
   resolveCanonicalCoachId,
   getCoachClasses,
-  getCurrentMonthYear,
+  getPreviousMonthYear,
   getSelectableYears,
 } from "@/lib/data-store";
 import { formatCurrencyVND } from "@/lib/vietqr";
@@ -39,8 +39,8 @@ import * as XLSX from "xlsx";
 export default function CoachBooksPage() {
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [currentCoachId, setCurrentCoachId] = useState<string>("");
-  const [month, setMonth] = useState<number>(() => getCurrentMonthYear().month);
-  const [year, setYear] = useState<number>(() => getCurrentMonthYear().year);
+  const [month, setMonth] = useState<number>(() => getPreviousMonthYear().month);
+  const [year, setYear] = useState<number>(() => getPreviousMonthYear().year);
   const [activeTab, setActiveTab] = useState<"ALL" | "OUTSIDE" | "CLASS">("ALL");
   const [searchKeyword, setSearchKeyword] = useState<string>("");
   const [selectedClassFilter, setSelectedClassFilter] = useState<string>("ALL");

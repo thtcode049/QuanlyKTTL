@@ -20,15 +20,15 @@ import {
   getClassBranchName,
   isPrivateClass,
   parseRecordBooks,
-  getCurrentMonthYear,
+  getPreviousMonthYear,
   getSelectableYears,
   matchesMonthYear,
 } from "@/lib/data-store";
 import { formatCurrencyVND } from "@/lib/vietqr";
 
 export default function CoachPayrollPage() {
-  const [month, setMonth] = useState<number>(() => getCurrentMonthYear().month);
-  const [year, setYear] = useState<number>(() => getCurrentMonthYear().year);
+  const [month, setMonth] = useState<number>(() => getPreviousMonthYear().month);
+  const [year, setYear] = useState<number>(() => getPreviousMonthYear().year);
   const [currentCoachId, setCurrentCoachId] = useState<string>("");
   const [currentCoachEmail, setCurrentCoachEmail] = useState<string>("");
   const [, setDataVersion] = useState(0);

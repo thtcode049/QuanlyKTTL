@@ -20,7 +20,7 @@ import {
 import {
   dataStore,
   resolveCanonicalCoachId,
-  getCurrentMonthYear,
+  getPreviousMonthYear,
   getSelectableYears,
 } from "@/lib/data-store";
 import { formatCurrencyVND } from "@/lib/vietqr";
@@ -31,8 +31,8 @@ import confetti from "canvas-confetti";
 export default function AdminPayrollPage() {
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [selectedBranchId, setSelectedBranchId] = useState<string>("all");
-  const [month, setMonth] = useState<number>(() => getCurrentMonthYear().month);
-  const [year, setYear] = useState<number>(() => getCurrentMonthYear().year);
+  const [month, setMonth] = useState<number>(() => getPreviousMonthYear().month);
+  const [year, setYear] = useState<number>(() => getPreviousMonthYear().year);
   const [zaloModalOpen, setZaloModalOpen] = useState(false);
 
   // Modal Sửa Tỷ Lệ % Lương & Sách của HLV

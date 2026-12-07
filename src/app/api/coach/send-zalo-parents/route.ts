@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { dataStore, isPaidPresentRecord, getCurrentMonthYear } from "@/lib/data-store";
+import { dataStore, isPaidPresentRecord, getPreviousMonthYear } from "@/lib/data-store";
 import { generateVietQrUrl, formatTuitionTransferContent } from "@/lib/vietqr";
 import prisma from "@/lib/prisma";
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const classId = searchParams.get("classId");
-  const { month: currentMonth, year: currentYear } = getCurrentMonthYear();
-  const month = parseInt(searchParams.get("month") || String(currentMonth), 10);
-  const year = parseInt(searchParams.get("year") || String(currentYear), 10);
+  const { month: defaultMonth, year: defaultYear } = getPreviousMonthYear();
+  const month = parseInt(searchParams.get("month") || String(defaultMonth), 10);
+  const year = parseInt(searchParams.get("year") || String(defaultYear), 10);
 
   // Tính toán lại học phí
   dataStore.recalculateAllInvoices(month, year);
@@ -619,7 +619,8 @@ export async function POST(req: NextRequest) {
                 const fee = studentDb.customFeePerSession ?? clsFee;
                 const tuition = presentCnt * fee;
                 const paddedM = numMonth.toString().padStart(2, "0");
-                const uniqueCode = `HP-${numYear}${paddedM}-${studentDb.code || sid.slice(0, 4)}-${cid.slice(0, 6)}`;
+                const cleanCode = (studentDb.code || sid.slice(0, 4)).replace(/[^a-zA-Z0-9_-]/g, "");
+                const uniqueCode = `HP-${numYear}${paddedM}-${cleanCode}-${sid.slice(0, 6)}-${cid.slice(0, 6)}`;
                 await prisma.monthlyInvoice
                   .create({
                     data: {
