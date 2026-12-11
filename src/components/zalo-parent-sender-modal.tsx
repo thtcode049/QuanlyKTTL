@@ -197,6 +197,9 @@ export default function ZaloParentSenderModal({
         if (savedSend !== null) setSendGreeting(savedSend === "true");
         const savedTpl = localStorage.getItem("kttl_zalo_greeting_template");
         if (savedTpl !== null) setGreetingTemplate(savedTpl);
+        else if (dataStore.zaloConfig.greetingTemplate) {
+          setGreetingTemplate(dataStore.zaloConfig.greetingTemplate);
+        }
       } catch (e) {}
     }
   }, [isOpen]);
@@ -868,6 +871,16 @@ export default function ZaloParentSenderModal({
                     setSendGreeting(val);
                     try {
                       localStorage.setItem("kttl_zalo_send_greeting", String(val));
+                      const stored = localStorage.getItem("kttll_user");
+                      const u = stored ? JSON.parse(stored) : null;
+                      if (u?.id || u?.email) {
+                        dataStore.saveSettingsToDatabase({
+                          scope: "COACH",
+                          coachId: u.id,
+                          coachEmail: u.email,
+                          sendGreeting: val,
+                        });
+                      }
                     } catch (err) {}
                   }}
                   className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"

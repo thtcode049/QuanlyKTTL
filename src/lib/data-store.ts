@@ -1191,6 +1191,56 @@ class InMemoryDataStore {
             }
           });
         }
+        if (json.data.settings && typeof json.data.settings === "object") {
+          const srvSettings = json.data.settings;
+          if (srvSettings.bankConfig && typeof srvSettings.bankConfig === "object") {
+            const resolved = resolveBank(
+              srvSettings.bankConfig.bankId || this.bankConfig.bankId,
+              srvSettings.bankConfig.bankName || this.bankConfig.bankName
+            );
+            this.bankConfig = {
+              ...this.bankConfig,
+              ...srvSettings.bankConfig,
+              bankId: resolved.id,
+              bankName: srvSettings.bankConfig.bankName || resolved.name,
+            };
+          }
+          if (srvSettings.coachBankConfigs && typeof srvSettings.coachBankConfigs === "object") {
+            for (const [cid, cfg] of Object.entries(srvSettings.coachBankConfigs)) {
+              if (!cfg || typeof cfg !== "object") continue;
+              const typedCfg = cfg as Partial<BankConfig>;
+              const resolved = resolveBank(typedCfg.bankId, typedCfg.bankName);
+              this.coachBankConfigs[cid] = {
+                ...this.getCoachBankConfig(cid),
+                ...typedCfg,
+                bankId: resolved.id,
+                bankName: typedCfg.bankName || resolved.name,
+              };
+            }
+          }
+          if (srvSettings.zaloConfig && typeof srvSettings.zaloConfig === "object") {
+            const z = srvSettings.zaloConfig as Partial<ZaloConfig>;
+            const { privateTemplate, ...restZ } = z;
+            this.zaloConfig = {
+              ...initialZaloConfig,
+              ...restZ,
+              privateTemplate: {
+                ...DEFAULT_PRIVATE_RECEIPT_TEMPLATE,
+                ...(privateTemplate || {}),
+              },
+            };
+            try {
+              if (this.zaloConfig.greetingTemplate) {
+                localStorage.setItem("kttl_zalo_greeting_template", this.zaloConfig.greetingTemplate);
+              }
+            } catch (e) {}
+          }
+          if (srvSettings.sendGreeting !== undefined) {
+            try {
+              localStorage.setItem("kttl_zalo_send_greeting", String(Boolean(srvSettings.sendGreeting)));
+            } catch (e) {}
+          }
+        }
         this.recalculateAllInvoices(this.lastCalculatedMonth, this.lastCalculatedYear);
         this.saveToLocalStorage();
         return true;
@@ -2441,8 +2491,16 @@ class InMemoryDataStore {
       cfg = { ...this.coachBankConfigs[coachId] };
     }
     if (!cfg && coachId) {
+      const canonical = resolveCanonicalCoachId(coachId);
+      if (canonical && this.coachBankConfigs[canonical]) {
+        cfg = { ...this.coachBankConfigs[canonical] };
+      }
+    }
+    if (!cfg && coachId) {
       const u = this.users.find((user) => user.id === coachId || user.email === coachId);
-      if (u && (u.bankAccount || u.accountHolder || u.bankName)) {
+      if (u && this.coachBankConfigs[u.id]) {
+        cfg = { ...this.coachBankConfigs[u.id] };
+      } else if (u && (u.bankAccount || u.accountHolder || u.bankName)) {
         const b = resolveBank(u.bankId, u.bankName);
         cfg = {
           bankId: b.id,
@@ -2520,6 +2578,33 @@ class InMemoryDataStore {
     Object.assign(this.zaloConfig, rest);
     this.saveToLocalStorage();
     return this.zaloConfig;
+  }
+
+  // Lưu bền vững cấu hình VietQR & mẫu phiếu thu lên Supabase PostgreSQL để đồng bộ mọi thiết bị
+  public async saveSettingsToDatabase(payload: {
+    scope: "COACH" | "GLOBAL";
+    coachId?: string;
+    coachEmail?: string;
+    bankConfig?: BankConfig;
+    zaloConfig?: Partial<ZaloConfig>;
+    sendGreeting?: boolean;
+  }): Promise<{ success: boolean; error?: string }> {
+    if (typeof window === "undefined") return { success: false, error: "SSR" };
+    try {
+      const res = await fetch("/api/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        return { success: false, error: json?.error || "Không thể lưu cấu hình lên máy chủ" };
+      }
+      return { success: true };
+    } catch (e: any) {
+      console.warn("Lỗi lưu cấu hình lên DB:", e);
+      return { success: false, error: e?.message || "Lỗi kết nối máy chủ" };
+    }
   }
 
   // Lấy danh sách lớp mà Quản trị viên (Admin) được phép xem và quản lý

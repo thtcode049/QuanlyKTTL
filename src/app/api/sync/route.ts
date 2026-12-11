@@ -11,7 +11,7 @@ export async function GET(request: Request) {
     const coachEmail = searchParams.get("coachEmail")?.trim() || "";
     const isCoachScoped = Boolean(coachId || coachEmail);
 
-    const [branches, users, classes, students, sessions, invoices] = await Promise.all([
+    const [branches, users, classes, students, sessions, invoices, appSettings] = await Promise.all([
       prisma.branch.findMany({ orderBy: { createdAt: "asc" } }),
       prisma.user.findMany({
         select: {
@@ -69,6 +69,7 @@ export async function GET(request: Request) {
           zaloFailReason: true,
         },
       }),
+      prisma.appSetting.findMany().catch(() => []),
     ]);
 
     // Nếu đang đồng bộ ở giao diện HLV, chỉ trả về lớp học, buổi học, hóa đơn và học viên thuộc HLV đó
@@ -173,6 +174,71 @@ export async function GET(request: Request) {
       })),
     }));
 
+    // Tổng hợp cấu hình mẫu phiếu thu & tài khoản VietQR đã lưu trên DB để đồng bộ giữa mọi thiết bị
+    const settingsMap = new Map<string, any>(appSettings.map((s) => [s.key, s.value]));
+    const globalSettings = (settingsMap.get("global_settings") as any) || {};
+    const coachBankConfigs: Record<string, any> = {};
+    let resolvedZaloConfig: any = globalSettings.zaloConfig || undefined;
+    let resolvedSendGreeting: boolean | undefined =
+      globalSettings.sendGreeting !== undefined ? Boolean(globalSettings.sendGreeting) : undefined;
+
+    if (isCoachScoped) {
+      const targetUser = users.find(
+        (u) =>
+          (coachId && u.id === coachId) ||
+          (coachEmail && u.email?.toLowerCase() === coachEmail.toLowerCase())
+      );
+      const userCanonical = resolveCanonicalCoachId(coachId || coachEmail);
+      const candidateKeys = Array.from(
+        new Set(
+          [targetUser?.id, coachId, userCanonical, coachEmail]
+            .filter(Boolean)
+            .map((k) => `coach_settings:${k}`)
+        )
+      );
+      let coachSettings: any = null;
+      for (const key of candidateKeys) {
+        if (settingsMap.has(key)) {
+          coachSettings = settingsMap.get(key);
+          break;
+        }
+      }
+
+      if (coachSettings && typeof coachSettings === "object") {
+        if (coachSettings.bankConfig) {
+          if (targetUser?.id) coachBankConfigs[targetUser.id] = coachSettings.bankConfig;
+          if (coachId) coachBankConfigs[coachId] = coachSettings.bankConfig;
+          if (userCanonical) coachBankConfigs[userCanonical] = coachSettings.bankConfig;
+        }
+        if (coachSettings.zaloConfig) {
+          const baseZ = globalSettings.zaloConfig || {};
+          const overZ = coachSettings.zaloConfig || {};
+          resolvedZaloConfig = {
+            ...baseZ,
+            ...overZ,
+            ...(baseZ.privateTemplate || overZ.privateTemplate
+              ? {
+                  privateTemplate: {
+                    ...(baseZ.privateTemplate || {}),
+                    ...(overZ.privateTemplate || {}),
+                  },
+                }
+              : {}),
+          };
+        }
+        if (coachSettings.sendGreeting !== undefined) {
+          resolvedSendGreeting = Boolean(coachSettings.sendGreeting);
+        }
+      }
+    } else {
+      for (const [k, val] of settingsMap.entries()) {
+        if (k.startsWith("coach_settings:") && val && typeof val === "object" && (val as any).bankConfig) {
+          const cid = k.slice("coach_settings:".length);
+          coachBankConfigs[cid] = (val as any).bankConfig;
+        }
+      }
+    }
+
     return NextResponse.json(
       {
         success: true,
@@ -183,6 +249,12 @@ export async function GET(request: Request) {
           students: formattedStudents,
           sessions: formattedSessions,
           invoices: scopedInvoices,
+          settings: {
+            bankConfig: globalSettings.bankConfig || undefined,
+            coachBankConfigs,
+            zaloConfig: resolvedZaloConfig,
+            sendGreeting: resolvedSendGreeting,
+          },
         },
       },
       {

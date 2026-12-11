@@ -35,6 +35,7 @@ export default function CoachSettingsPage() {
 
   // Coach identity
   const [currentCoachId, setCurrentCoachId] = useState<string>("");
+  const [currentCoachEmail, setCurrentCoachEmail] = useState<string>("");
   const [currentCoachName, setCurrentCoachName] = useState<string>("");
 
   // Bank config state
@@ -66,46 +67,60 @@ export default function CoachSettingsPage() {
   };
 
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
-  // Khởi tạo từ dataStore theo riêng từng HLV khi mount
+  // Nạp dữ liệu cấu hình từ dataStore + đồng bộ trực tiếp từ Supabase DB để nhất quán giữa điện thoại và máy tính
   useEffect(() => {
     let coachId = "";
+    let coachEmail = "";
     let coachName = "";
     const stored = localStorage.getItem("kttll_user");
     if (stored) {
       try {
         const u = JSON.parse(stored);
         if (u.id) coachId = u.id;
+        if (u.email) coachEmail = u.email;
         if (u.name) coachName = u.name;
       } catch (e) {}
     }
     setCurrentCoachId(coachId);
+    setCurrentCoachEmail(coachEmail);
     setCurrentCoachName(coachName);
 
-    const cfg = dataStore.getCoachBankConfig(coachId);
-    const resolved = resolveBank(cfg.bankId, cfg.bankName);
-    setBankId(resolved.id);
-    setBankName(cfg.bankName || `${resolved.name} (${resolved.shortName})`);
-    if (cfg.bankAccount) setBankAccount(cfg.bankAccount);
-    if (cfg.accountHolder) setAccountHolder(cfg.accountHolder);
-    else if (coachName) setAccountHolder(coachName.toUpperCase());
-    if (cfg.qrTemplate) setQrTemplate(cfg.qrTemplate);
-    if (cfg.customQrImage) setCustomQrImage(cfg.customQrImage);
-    if (cfg.useCustomQr !== undefined) setUseCustomQr(Boolean(cfg.useCustomQr));
+    const hydrateFromStore = () => {
+      const cfg = dataStore.getCoachBankConfig(coachId);
+      const resolved = resolveBank(cfg.bankId, cfg.bankName);
+      setBankId(resolved.id);
+      setBankName(cfg.bankName || `${resolved.name} (${resolved.shortName})`);
+      if (cfg.bankAccount) setBankAccount(cfg.bankAccount);
+      if (cfg.accountHolder) setAccountHolder(cfg.accountHolder);
+      else if (coachName) setAccountHolder(coachName.toUpperCase());
+      if (cfg.qrTemplate) setQrTemplate(cfg.qrTemplate);
+      setCustomQrImage(cfg.customQrImage || "");
+      setUseCustomQr(Boolean(cfg.useCustomQr));
 
-    const clubTpl = dataStore.getReceiptTemplate("CLUB");
-    const privTpl = dataStore.getReceiptTemplate("PRIVATE");
-    try {
-      const savedSendGreeting = localStorage.getItem("kttl_zalo_send_greeting");
-      if (savedSendGreeting !== null) setSendGreeting(savedSendGreeting === "true");
-      const savedGreetingTpl = localStorage.getItem("kttl_zalo_greeting_template");
-      if (savedGreetingTpl !== null && !dataStore.zaloConfig.greetingTemplate) {
-        clubTpl.greetingTemplate = savedGreetingTpl;
-      }
-    } catch (e) {}
+      const clubTpl = dataStore.getReceiptTemplate("CLUB");
+      const privTpl = dataStore.getReceiptTemplate("PRIVATE");
+      try {
+        const savedSendGreeting = localStorage.getItem("kttl_zalo_send_greeting");
+        if (savedSendGreeting !== null) setSendGreeting(savedSendGreeting === "true");
+        const savedGreetingTpl = localStorage.getItem("kttl_zalo_greeting_template");
+        if (savedGreetingTpl !== null && !dataStore.zaloConfig.greetingTemplate) {
+          clubTpl.greetingTemplate = savedGreetingTpl;
+        }
+      } catch (e) {}
 
-    setClubTemplate(clubTpl);
-    setPrivateTemplate(privTpl);
+      setClubTemplate(clubTpl);
+      setPrivateTemplate(privTpl);
+    };
+
+    hydrateFromStore();
+
+    // Tải cấu hình mới nhất từ máy chủ DB (đồng bộ nếu vừa sửa trên thiết bị khác)
+    dataStore.syncWithDatabase().then((ok) => {
+      if (ok) hydrateFromStore();
+    });
   }, []);
 
   const handleBankSelect = (selectedId: string) => {
@@ -147,10 +162,12 @@ export default function CoachSettingsPage() {
     updateActiveTemplate({ bodyTemplate: `${activeTemplate.bodyTemplate} ${tag}` });
   };
 
-  const handleSaveSettings = (e: React.FormEvent) => {
+  const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    setIsSaving(true);
+    setSaveError(null);
 
-    dataStore.updateCoachBankConfig(currentCoachId, {
+    const nextBankConfig = dataStore.updateCoachBankConfig(currentCoachId, {
       bankId,
       bankAccount,
       bankName,
@@ -160,7 +177,7 @@ export default function CoachSettingsPage() {
       useCustomQr,
     });
 
-    dataStore.updateZaloConfig({
+    const nextZaloConfig = {
       organizationName: clubTemplate.organizationName.trim() || DEFAULT_CLUB_RECEIPT_TEMPLATE.organizationName,
       greetingTemplate: clubTemplate.greetingTemplate.trim() || DEFAULT_CLUB_RECEIPT_TEMPLATE.greetingTemplate,
       titleTemplate: clubTemplate.titleTemplate.trim() || DEFAULT_CLUB_RECEIPT_TEMPLATE.titleTemplate,
@@ -173,15 +190,36 @@ export default function CoachSettingsPage() {
         bodyTemplate: privateTemplate.bodyTemplate.trim() || DEFAULT_PRIVATE_RECEIPT_TEMPLATE.bodyTemplate,
         footerNote: privateTemplate.footerNote.trim() || DEFAULT_PRIVATE_RECEIPT_TEMPLATE.footerNote,
       },
-    });
+    };
+
+    dataStore.updateZaloConfig(nextZaloConfig);
 
     try {
       localStorage.setItem("kttl_zalo_send_greeting", String(sendGreeting));
       localStorage.setItem(
         "kttl_zalo_greeting_template",
-        clubTemplate.greetingTemplate.trim() || DEFAULT_CLUB_RECEIPT_TEMPLATE.greetingTemplate
+        nextZaloConfig.greetingTemplate
       );
     } catch (err) {}
+
+    // Lưu đồng bộ lên Supabase PostgreSQL để điện thoại & máy tính luôn dùng chung 1 cấu hình
+    const res = await dataStore.saveSettingsToDatabase({
+      scope: "COACH",
+      coachId: currentCoachId,
+      coachEmail: currentCoachEmail,
+      bankConfig: nextBankConfig,
+      zaloConfig: nextZaloConfig,
+      sendGreeting,
+    });
+
+    setIsSaving(false);
+
+    if (!res.success) {
+      setSaveError(
+        `Đã lưu trên thiết bị này nhưng chưa đồng bộ được lên máy chủ (${res.error || "lỗi kết nối"}). Vui lòng bấm Lưu lại.`
+      );
+      return;
+    }
 
     setSavedSuccess(true);
     try {
@@ -193,7 +231,7 @@ export default function CoachSettingsPage() {
       });
     } catch (e) {}
 
-    setTimeout(() => setSavedSuccess(false), 3000);
+    setTimeout(() => setSavedSuccess(false), 3500);
   };
 
   const sampleStudentName = "Nguyễn Minh Khang";
@@ -240,20 +278,28 @@ export default function CoachSettingsPage() {
 
           <button
             onClick={handleSaveSettings}
-            className="flex items-center gap-2 rounded bg-brand-primary px-4 py-2 text-xs font-semibold text-white hover:bg-brand-primary-hover active:scale-95 transition-colors"
+            disabled={isSaving}
+            className="flex items-center gap-2 rounded bg-brand-primary px-4 py-2 text-xs font-semibold text-white hover:bg-brand-primary-hover active:scale-95 transition-colors disabled:opacity-60"
           >
             <Save className="h-4 w-4" />
-            <span>{savedSuccess ? "Đã Lưu Xong!" : "Lưu Cấu Hình"}</span>
+            <span>{isSaving ? "Đang Lưu..." : savedSuccess ? "Đã Lưu & Đồng Bộ!" : "Lưu Cấu Hình"}</span>
           </button>
         </div>
       </div>
+
+      {/* Error Notification Alert */}
+      {saveError && (
+        <div className="flex items-center gap-2.5 rounded bg-rose-50 border border-rose-200 p-3 text-xs font-semibold text-rose-700 animate-fade-in shadow-xs">
+          <span>⚠️ {saveError}</span>
+        </div>
+      )}
 
       {/* Success Notification Alert */}
       {savedSuccess && (
         <div className="flex items-center gap-2.5 rounded bg-emerald-50 border border-emerald-200 p-3 text-xs font-semibold text-brand-primary animate-fade-in shadow-xs">
           <Check className="h-4 w-4 flex-shrink-0" />
           <span>
-            Đã lưu thành công cấu hình ngân hàng VietQR và mẫu tin nhắn Zalo vào hệ thống! Trang học phí và tính năng xuất ảnh thẻ đã được áp dụng ngay lập tức.
+            Đã lưu và đồng bộ cấu hình ngân hàng VietQR & mẫu phiếu thu lên máy chủ! Điện thoại và máy tính sẽ tự động hiển thị cùng nội dung.
           </span>
         </div>
       )}
@@ -776,10 +822,11 @@ export default function CoachSettingsPage() {
 
           <button
             type="submit"
-            className="flex items-center gap-2 rounded bg-brand-primary px-5 py-2 text-xs font-semibold text-white hover:bg-brand-primary-hover active:scale-95 transition-colors"
+            disabled={isSaving}
+            className="flex items-center gap-2 rounded bg-brand-primary px-5 py-2 text-xs font-semibold text-white hover:bg-brand-primary-hover active:scale-95 transition-colors disabled:opacity-60"
           >
             <Save className="h-4 w-4" />
-            <span>{savedSuccess ? "Đã Lưu Xong!" : "Lưu Toàn Bộ Cấu Hình"}</span>
+            <span>{isSaving ? "Đang Lưu..." : savedSuccess ? "Đã Lưu & Đồng Bộ!" : "Lưu Toàn Bộ Cấu Hình"}</span>
           </button>
         </div>
       </form>

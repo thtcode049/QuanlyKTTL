@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   Settings,
   CreditCard,
@@ -46,6 +46,26 @@ export default function AdminSettingsPage() {
   const [footerNote, setFooterNote] = useState(dataStore.zaloConfig.footerNote);
 
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  // Đồng bộ cấu hình mới nhất từ CSDL khi mở trang trên thiết bị khác
+  useEffect(() => {
+    dataStore.syncWithDatabase().then((ok) => {
+      if (!ok) return;
+      const b = resolveBank(dataStore.bankConfig.bankId, dataStore.bankConfig.bankName);
+      setBankId(b.id);
+      setBankName(dataStore.bankConfig.bankName || `${b.name} (${b.shortName})`);
+      if (dataStore.bankConfig.bankAccount) setBankAccount(dataStore.bankConfig.bankAccount);
+      if (dataStore.bankConfig.accountHolder) setAccountHolder(dataStore.bankConfig.accountHolder);
+      if (dataStore.bankConfig.qrTemplate) setQrTemplate(dataStore.bankConfig.qrTemplate as any);
+      setCustomQrImage(dataStore.bankConfig.customQrImage || "");
+      setUseCustomQr(Boolean(dataStore.bankConfig.useCustomQr));
+      setTitleTemplate(dataStore.zaloConfig.titleTemplate);
+      setBodyTemplate(dataStore.zaloConfig.bodyTemplate);
+      setFooterNote(dataStore.zaloConfig.footerNote);
+    });
+  }, []);
 
   // Modals for testing
   const [testQrModalOpen, setTestQrModalOpen] = useState(false);
@@ -91,10 +111,12 @@ export default function AdminSettingsPage() {
     setBodyTemplate((prev) => `${prev} ${tag}`);
   };
 
-  const handleSaveSettings = (e: React.FormEvent) => {
+  const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    setIsSaving(true);
+    setSaveError(null);
 
-    dataStore.updateBankConfig({
+    const nextBank = dataStore.updateBankConfig({
       bankId,
       bankAccount,
       bankName,
@@ -104,11 +126,27 @@ export default function AdminSettingsPage() {
       useCustomQr,
     });
 
-    dataStore.updateZaloConfig({
+    const nextZalo = {
       titleTemplate,
       bodyTemplate,
       footerNote,
+    };
+    dataStore.updateZaloConfig(nextZalo);
+
+    const res = await dataStore.saveSettingsToDatabase({
+      scope: "GLOBAL",
+      bankConfig: nextBank,
+      zaloConfig: nextZalo,
     });
+
+    setIsSaving(false);
+
+    if (!res.success) {
+      setSaveError(
+        `Đã lưu trên thiết bị này nhưng chưa đồng bộ được lên máy chủ (${res.error || "lỗi kết nối"}).`
+      );
+      return;
+    }
 
     setSavedSuccess(true);
     confetti({
@@ -168,17 +206,24 @@ export default function AdminSettingsPage() {
 
         <button
           onClick={handleSaveSettings}
-          className="flex items-center gap-2 rounded bg-brand-primary px-4 py-2 text-xs font-semibold text-white hover:bg-brand-primary-hover active:scale-95 transition-colors"
+          disabled={isSaving}
+          className="flex items-center gap-2 rounded bg-brand-primary px-4 py-2 text-xs font-semibold text-white hover:bg-brand-primary-hover active:scale-95 transition-colors disabled:opacity-60"
         >
           <Save className="h-4 w-4" />
-          <span>Lưu Toàn Bộ Cấu Hình</span>
+          <span>{isSaving ? "Đang Lưu..." : "Lưu Toàn Bộ Cấu Hình"}</span>
         </button>
       </div>
+
+      {saveError && (
+        <div className="flex items-center gap-2 rounded bg-rose-50 p-3 text-xs font-semibold text-rose-700 border border-rose-200 animate-fade-in shadow-xs">
+          <span>⚠️ {saveError}</span>
+        </div>
+      )}
 
       {savedSuccess && (
         <div className="flex items-center gap-2 rounded bg-emerald-50 p-3 text-xs font-semibold text-emerald-800 border border-emerald-200 animate-fade-in shadow-xs">
           <Check className="h-4 w-4 text-emerald-600" />
-          <span>Đã lưu thành công cấu hình ngân hàng VietQR và mẫu tin nhắn Zalo vào hệ thống!</span>
+          <span>Đã lưu và đồng bộ cấu hình ngân hàng VietQR & mẫu tin nhắn Zalo lên máy chủ!</span>
         </div>
       )}
 

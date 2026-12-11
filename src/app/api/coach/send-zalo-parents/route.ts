@@ -44,6 +44,27 @@ export async function GET(req: NextRequest) {
   const month = parseInt(searchParams.get("month") || String(defaultMonth), 10);
   const year = parseInt(searchParams.get("year") || String(defaultYear), 10);
 
+  // Nạp cấu hình mẫu phiếu thu & VietQR mới nhất từ DB để đồng bộ mọi thiết bị
+  try {
+    const appSettings = await prisma.appSetting.findMany();
+    const globalRow = appSettings.find((s) => s.key === "global_settings");
+    if (globalRow?.value && typeof globalRow.value === "object") {
+      const gv = globalRow.value as any;
+      if (gv.bankConfig) dataStore.updateBankConfig(gv.bankConfig);
+      if (gv.zaloConfig) dataStore.updateZaloConfig(gv.zaloConfig);
+    }
+    const targetCls = classId && classId !== "all" ? dataStore.classes.find((c) => c.id === classId) : undefined;
+    for (const s of appSettings) {
+      if (!s.key.startsWith("coach_settings:") || !s.value || typeof s.value !== "object") continue;
+      const cid = s.key.slice("coach_settings:".length);
+      const cv = s.value as any;
+      if (cv.bankConfig) dataStore.updateCoachBankConfig(cid, cv.bankConfig);
+      if (cv.zaloConfig && (!targetCls || targetCls.coachId === cid)) {
+        dataStore.updateZaloConfig(cv.zaloConfig);
+      }
+    }
+  } catch (e) {}
+
   // Tính toán lại học phí
   dataStore.recalculateAllInvoices(month, year);
 
