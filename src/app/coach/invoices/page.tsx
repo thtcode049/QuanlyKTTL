@@ -103,12 +103,37 @@ function InvoicesContent() {
   const [invoices, setInvoices] = useState<MonthlyInvoiceData[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
 
+  // Bộ lọc nhanh trạng thái đóng học phí (Tất cả / Đã đóng / Chờ đóng)
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<"ALL" | "PAID" | "PENDING">("ALL");
+
   // Bộ lọc Excel đa cột & Sắp xếp
   const [columnFilters, setColumnFilters] = useState<Record<string, ColumnFilterState>>({});
   const [sortColumn, setSortColumn] = useState<string | null>(null);
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
 
+  const statusColumnFilter = useMemo<ColumnFilterState | undefined>(
+    () => (paymentStatusFilter === "ALL" ? undefined : { selectedValues: [paymentStatusFilter] }),
+    [paymentStatusFilter]
+  );
+
   const handleFilterChange = (columnKey: string, filter: ColumnFilterState | null) => {
+    if (columnKey === "status") {
+      if (!filter || filter.selectedValues.length !== 1) {
+        setPaymentStatusFilter("ALL");
+      } else if (filter.selectedValues[0] === "PAID" || filter.selectedValues[0] === "PENDING") {
+        setPaymentStatusFilter(filter.selectedValues[0]);
+      } else {
+        setPaymentStatusFilter("ALL");
+      }
+      setColumnFilters((prev) => {
+        if (!prev.status) return prev;
+        const next = { ...prev };
+        delete next.status;
+        return next;
+      });
+      return;
+    }
+
     setColumnFilters((prev) => {
       const next = { ...prev };
       if (!filter) {
@@ -131,6 +156,7 @@ function InvoicesContent() {
 
   const handleClearAllFilters = () => {
     setColumnFilters({});
+    setPaymentStatusFilter("ALL");
     setSortColumn(null);
     setSearchTerm("");
   };
@@ -845,7 +871,7 @@ function InvoicesContent() {
       status: [
         { value: "PAID", label: "Đã đóng", count: statusMap.get("PAID") || 0 },
         { value: "PENDING", label: "Chờ đóng", count: statusMap.get("PENDING") || 0 },
-      ].filter((s) => s.count > 0 || statusMap.size === 0),
+      ],
     };
   }, [aggregatedInvoices]);
 
@@ -911,7 +937,7 @@ function InvoicesContent() {
       status: [
         { value: "PAID", label: "Đã đóng", count: statusMap.get("PAID") || 0 },
         { value: "PENDING", label: "Chờ đóng", count: statusMap.get("PENDING") || 0 },
-      ].filter((s) => s.count > 0 || statusMap.size === 0),
+      ],
     };
   }, [invoices]);
 
@@ -931,6 +957,11 @@ function InvoicesContent() {
           agg.classItems.some((c) => c.className.toLowerCase().includes(term))
         );
       });
+    }
+
+    // 1.5. Lọc nhanh theo trạng thái đóng học phí
+    if (paymentStatusFilter !== "ALL") {
+      list = list.filter((agg) => agg.status === paymentStatusFilter);
     }
 
     // 2. Bộ lọc cột Excel
@@ -1008,7 +1039,7 @@ function InvoicesContent() {
     }
 
     return list;
-  }, [isAllClasses, aggregatedInvoices, searchTerm, columnFilters, sortColumn, sortDirection]);
+  }, [isAllClasses, aggregatedInvoices, searchTerm, paymentStatusFilter, columnFilters, sortColumn, sortDirection]);
 
   // Danh sách hóa đơn đơn lẻ sau khi lọc tìm kiếm, bộ lọc Excel theo cột và sắp xếp
   const filteredInvoices = useMemo(() => {
@@ -1030,6 +1061,11 @@ function InvoicesContent() {
           student.parentPhone.includes(term)
         );
       });
+    }
+
+    // 1.5. Lọc nhanh theo trạng thái đóng học phí
+    if (paymentStatusFilter !== "ALL") {
+      list = list.filter(({ inv }) => inv.status === paymentStatusFilter);
     }
 
     // 2. Bộ lọc cột Excel
@@ -1091,7 +1127,7 @@ function InvoicesContent() {
     }
 
     return list.map((item) => item.inv);
-  }, [isAllClasses, invoices, searchTerm, columnFilters, sortColumn, sortDirection]);
+  }, [isAllClasses, invoices, searchTerm, paymentStatusFilter, columnFilters, sortColumn, sortDirection]);
 
   // Xuất file Excel (thông minh: xuất theo danh sách đang hiển thị/đã lọc)
   const handleExportExcel = () => {
@@ -1163,7 +1199,23 @@ function InvoicesContent() {
 
   const totalPending = totalDue - totalPaid;
 
-  const activeFilterCount = Object.keys(columnFilters).length + (sortColumn ? 1 : 0);
+  const totalStudentCount = isAllClasses ? aggregatedInvoices.length : invoices.length;
+  const paidStudentCount = isAllClasses
+    ? aggregatedInvoices.filter((i) => i.status === "PAID").length
+    : invoices.filter((i) => i.status === "PAID").length;
+  const pendingStudentCount = isAllClasses
+    ? aggregatedInvoices.filter((i) => i.status === "PENDING").length
+    : invoices.filter((i) => i.status === "PENDING").length;
+
+  const filteredDisplayedCount = isAllClasses ? filteredAggregatedInvoices.length : filteredInvoices.length;
+  const filteredDisplayedAmount = isAllClasses
+    ? filteredAggregatedInvoices.reduce((sum, agg) => sum + agg.totalAmount, 0)
+    : filteredInvoices.reduce((sum, inv) => sum + inv.totalAmount, 0);
+
+  const activeFilterCount =
+    Object.keys(columnFilters).length +
+    (paymentStatusFilter !== "ALL" ? 1 : 0) +
+    (sortColumn ? 1 : 0);
 
   return (
     <div className="space-y-6">
@@ -1429,10 +1481,28 @@ function InvoicesContent() {
         </div>
       )}
 
-      {/* Summary KPI Cards */}
+      {/* Summary KPI Cards — bấm trực tiếp vào từng thẻ để lọc nhanh Tất cả / Đã đóng / Chờ đóng */}
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
-        <div className="rounded bg-white p-4 border border-slate-100 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
-          <p className="text-xs font-medium text-slate-500">Tổng Học Phí Phải Thu</p>
+        <button
+          type="button"
+          onClick={() => setPaymentStatusFilter("ALL")}
+          className={`text-left rounded p-4 border shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all cursor-pointer ${
+            paymentStatusFilter === "ALL"
+              ? "bg-white border-slate-300 ring-2 ring-slate-200/80"
+              : "bg-white border-slate-100 hover:border-slate-300 hover:bg-slate-50/50"
+          }`}
+          title="Bấm để xem tất cả học viên"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-slate-500">Tổng Học Phí Phải Thu</p>
+            {paymentStatusFilter === "ALL" ? (
+              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                Đang xem tất cả
+              </span>
+            ) : (
+              <span className="text-[10px] font-medium text-slate-400">Xem tất cả</span>
+            )}
+          </div>
           <p className="mt-1.5 text-2xl font-bold text-slate-900 tracking-tight">
             {formatCurrencyVND(totalDue)}
           </p>
@@ -1441,37 +1511,69 @@ function InvoicesContent() {
               ? `Toàn bộ ${classes.length} lớp học • ${aggregatedInvoices.length} học viên (${invoices.length} lượt học viên)`
               : `Tính trên ${invoices.length} học viên • Đơn giá ${formatCurrencyVND(selectedClass?.feePerSession || 0)}/b`}
           </p>
-        </div>
+        </button>
 
-        <div className="rounded bg-white p-4 border border-slate-100 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
-          <p className="text-xs font-medium text-slate-500">Đã Thanh Toán</p>
+        <button
+          type="button"
+          onClick={() => setPaymentStatusFilter((prev) => (prev === "PAID" ? "ALL" : "PAID"))}
+          className={`text-left rounded p-4 border shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all cursor-pointer ${
+            paymentStatusFilter === "PAID"
+              ? "bg-emerald-50/40 border-emerald-400 ring-2 ring-emerald-500/20"
+              : "bg-white border-slate-100 hover:border-emerald-300 hover:bg-emerald-50/20"
+          }`}
+          title="Bấm để lọc danh sách học viên đã đóng học phí"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-slate-500">Đã Thanh Toán</p>
+            {paymentStatusFilter === "PAID" ? (
+              <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                Đang lọc
+              </span>
+            ) : (
+              <span className="text-[10px] font-medium text-emerald-600">Bấm để lọc</span>
+            )}
+          </div>
           <p className="mt-1.5 text-2xl font-bold text-brand-primary tracking-tight">
             {formatCurrencyVND(totalPaid)}
           </p>
           <div className="mt-1 flex items-center gap-1.5 text-[11px] text-emerald-600 font-semibold">
             <CheckCircle2 className="h-3.5 w-3.5" />
             <span>
-              {isAllClasses
-                ? `${aggregatedInvoices.filter((i) => i.status === "PAID").length} / ${aggregatedInvoices.length} học viên đã hoàn tất`
-                : `${invoices.filter((i) => i.status === "PAID").length} / ${invoices.length} học viên đã hoàn tất`}
+              {paidStudentCount} / {totalStudentCount} học viên đã hoàn tất
             </span>
           </div>
-        </div>
+        </button>
 
-        <div className="rounded bg-white p-4 border border-slate-100 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
-          <p className="text-xs font-medium text-slate-500">Chưa Thanh Toán (Còn nợ)</p>
+        <button
+          type="button"
+          onClick={() => setPaymentStatusFilter((prev) => (prev === "PENDING" ? "ALL" : "PENDING"))}
+          className={`text-left rounded p-4 border shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all cursor-pointer ${
+            paymentStatusFilter === "PENDING"
+              ? "bg-amber-50/40 border-amber-400 ring-2 ring-amber-500/20"
+              : "bg-white border-slate-100 hover:border-amber-300 hover:bg-amber-50/20"
+          }`}
+          title="Bấm để lọc danh sách học viên chờ đóng học phí"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-slate-500">Chưa Thanh Toán (Còn nợ)</p>
+            {paymentStatusFilter === "PENDING" ? (
+              <span className="rounded-full bg-amber-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                Đang lọc
+              </span>
+            ) : (
+              <span className="text-[10px] font-medium text-amber-600">Bấm để lọc</span>
+            )}
+          </div>
           <p className="mt-1.5 text-2xl font-bold text-brand-secondary tracking-tight">
             {formatCurrencyVND(totalPending)}
           </p>
           <div className="mt-1 flex items-center gap-1.5 text-[11px] text-amber-600 font-semibold">
             <Clock className="h-3.5 w-3.5" />
             <span>
-              {isAllClasses
-                ? `${aggregatedInvoices.filter((i) => i.status === "PENDING").length} học viên chờ thanh toán`
-                : `${invoices.filter((i) => i.status === "PENDING").length} học viên chờ thanh toán`}
+              {pendingStudentCount} học viên chờ thanh toán
             </span>
           </div>
-        </div>
+        </button>
       </div>
 
       {/* Cảnh báo các học viên Tool Zalo gửi không thành công (cần HLV gửi thủ công) */}
@@ -1568,7 +1670,7 @@ function InvoicesContent() {
               <button
                 onClick={handleClearAllFilters}
                 className="flex items-center gap-1.5 whitespace-nowrap rounded border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 active:scale-95 transition-all cursor-pointer"
-                title="Xóa tất cả bộ lọc Excel và sắp xếp"
+                title="Xóa tất cả bộ lọc và sắp xếp"
               >
                 <RotateCcw className="h-3.5 w-3.5 text-emerald-700" />
                 <span>Bỏ lọc ({activeFilterCount})</span>
@@ -1577,7 +1679,96 @@ function InvoicesContent() {
           </div>
         </div>
 
-        {/* Thanh trạng thái bộ lọc Excel đang áp dụng */}
+        {/* Bộ lọc nhanh trạng thái Đã đóng / Chờ đóng (hiển thị rõ trên cả Mobile & Desktop) */}
+        <div className="flex flex-col gap-2 border-b border-slate-100 bg-slate-50/70 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-bold text-slate-500 mr-1 hidden sm:inline">
+              Trạng thái học phí:
+            </span>
+            <button
+              type="button"
+              onClick={() => setPaymentStatusFilter("ALL")}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold transition-all cursor-pointer ${
+                paymentStatusFilter === "ALL"
+                  ? "bg-slate-900 text-white shadow-xs"
+                  : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 hover:text-slate-900"
+              }`}
+            >
+              <span>Tất cả</span>
+              <span
+                className={`rounded-full px-1.5 py-0.2 text-[10.5px] font-extrabold ${
+                  paymentStatusFilter === "ALL"
+                    ? "bg-white/20 text-white"
+                    : "bg-slate-100 text-slate-600"
+                }`}
+              >
+                {totalStudentCount}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPaymentStatusFilter("PENDING")}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold transition-all cursor-pointer ${
+                paymentStatusFilter === "PENDING"
+                  ? "bg-amber-600 text-white shadow-xs"
+                  : "bg-white text-amber-800 border border-amber-200 hover:bg-amber-50"
+              }`}
+            >
+              <Clock className="h-3.5 w-3.5" />
+              <span>Chờ đóng</span>
+              <span
+                className={`rounded-full px-1.5 py-0.2 text-[10.5px] font-extrabold ${
+                  paymentStatusFilter === "PENDING"
+                    ? "bg-white/20 text-white"
+                    : "bg-amber-100 text-amber-800"
+                }`}
+              >
+                {pendingStudentCount}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPaymentStatusFilter("PAID")}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold transition-all cursor-pointer ${
+                paymentStatusFilter === "PAID"
+                  ? "bg-emerald-600 text-white shadow-xs"
+                  : "bg-white text-emerald-800 border border-emerald-200 hover:bg-emerald-50"
+              }`}
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              <span>Đã đóng</span>
+              <span
+                className={`rounded-full px-1.5 py-0.2 text-[10.5px] font-extrabold ${
+                  paymentStatusFilter === "PAID"
+                    ? "bg-white/20 text-white"
+                    : "bg-emerald-100 text-emerald-800"
+                }`}
+              >
+                {paidStudentCount}
+              </span>
+            </button>
+          </div>
+
+          <div className="text-[11.5px] font-semibold text-slate-600">
+            Hiển thị <strong className="text-slate-900">{filteredDisplayedCount}</strong> / {totalStudentCount} học viên
+            {" • "}
+            <span
+              className={
+                paymentStatusFilter === "PAID"
+                  ? "text-emerald-700 font-bold"
+                  : paymentStatusFilter === "PENDING"
+                  ? "text-amber-700 font-bold"
+                  : "text-slate-900 font-bold"
+              }
+            >
+              {formatCurrencyVND(filteredDisplayedAmount)}
+            </span>
+          </div>
+        </div>
+
+        {/* Thanh trạng thái bộ lọc đang áp dụng */}
         {activeFilterCount > 0 && (
           <div className="flex items-center justify-between bg-emerald-50/70 border-b border-emerald-100 px-4 py-2 text-xs text-emerald-950 flex-wrap gap-2">
             <div className="flex items-center gap-2 flex-wrap">
@@ -1585,6 +1776,25 @@ function InvoicesContent() {
                 <Filter className="h-3.5 w-3.5 text-emerald-700" />
                 Đang lọc:
               </span>
+              {paymentStatusFilter !== "ALL" && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold border shadow-2xs ${
+                    paymentStatusFilter === "PAID"
+                      ? "bg-emerald-100/80 text-emerald-900 border-emerald-300"
+                      : "bg-amber-100/80 text-amber-900 border-amber-300"
+                  }`}
+                >
+                  Trạng thái: {paymentStatusFilter === "PAID" ? "Đã đóng" : "Chờ đóng"}
+                  <button
+                    type="button"
+                    onClick={() => setPaymentStatusFilter("ALL")}
+                    className="hover:text-rose-600 ml-0.5 font-bold cursor-pointer"
+                    title="Bỏ lọc trạng thái"
+                  >
+                    ×
+                  </button>
+                </span>
+              )}
               {Object.entries(columnFilters).map(([k, v]) => (
                 <span
                   key={k}
@@ -1927,8 +2137,26 @@ function InvoicesContent() {
 
           {((isAllClasses && filteredAggregatedInvoices.length === 0) ||
             (!isAllClasses && filteredInvoices.length === 0)) && (
-            <div className="p-8 text-center text-slate-400 text-xs">
-              Chưa có dữ liệu học phí cho lớp này.
+            <div className="p-8 text-center text-slate-400 text-xs space-y-2">
+              <p>
+                {totalStudentCount > 0
+                  ? paymentStatusFilter === "PENDING" && Object.keys(columnFilters).length === 0 && !searchTerm.trim()
+                    ? `Tất cả học viên đã hoàn tất đóng học phí tháng ${selectedMonth}/${selectedYear}.`
+                    : paymentStatusFilter === "PAID" && Object.keys(columnFilters).length === 0 && !searchTerm.trim()
+                    ? `Chưa có học viên nào đóng học phí tháng ${selectedMonth}/${selectedYear}.`
+                    : "Không tìm thấy học viên nào phù hợp với bộ lọc hiện tại."
+                  : "Chưa có dữ liệu học phí cho lớp này."}
+              </p>
+              {totalStudentCount > 0 && (activeFilterCount > 0 || searchTerm.trim()) && (
+                <button
+                  type="button"
+                  onClick={handleClearAllFilters}
+                  className="inline-flex items-center gap-1 rounded bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Xem tất cả học viên</span>
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -2037,7 +2265,7 @@ function InvoicesContent() {
                       columnKey="status"
                       align="center"
                       distinctValues={aggregatedDistinctValues.status}
-                      currentFilter={columnFilters.status}
+                      currentFilter={statusColumnFilter}
                       onFilterChange={handleFilterChange}
                       sortColumn={sortColumn}
                       sortDirection={sortDirection}
@@ -2262,7 +2490,25 @@ function InvoicesContent() {
                 {filteredAggregatedInvoices.length === 0 && (
                   <tr>
                     <td colSpan={10} className="py-12 text-center text-slate-400">
-                      Chưa có dữ liệu học phí trong tháng {selectedMonth}/{selectedYear}.
+                      <p>
+                        {totalStudentCount > 0
+                          ? paymentStatusFilter === "PENDING" && Object.keys(columnFilters).length === 0 && !searchTerm.trim()
+                            ? `Tất cả học viên đã hoàn tất đóng học phí tháng ${selectedMonth}/${selectedYear}.`
+                            : paymentStatusFilter === "PAID" && Object.keys(columnFilters).length === 0 && !searchTerm.trim()
+                            ? `Chưa có học viên nào đóng học phí tháng ${selectedMonth}/${selectedYear}.`
+                            : "Không tìm thấy học viên nào phù hợp với bộ lọc hiện tại."
+                          : `Chưa có dữ liệu học phí trong tháng ${selectedMonth}/${selectedYear}.`}
+                      </p>
+                      {totalStudentCount > 0 && (activeFilterCount > 0 || searchTerm.trim()) && (
+                        <button
+                          type="button"
+                          onClick={handleClearAllFilters}
+                          className="mt-2.5 inline-flex items-center gap-1 rounded bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-bold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          <span>Xem tất cả học viên</span>
+                        </button>
+                      )}
                     </td>
                   </tr>
                 )}
@@ -2358,7 +2604,7 @@ function InvoicesContent() {
                       columnKey="status"
                       align="center"
                       distinctValues={singleClassDistinctValues.status}
-                      currentFilter={columnFilters.status}
+                      currentFilter={statusColumnFilter}
                       onFilterChange={handleFilterChange}
                       sortColumn={sortColumn}
                       sortDirection={sortDirection}
@@ -2580,7 +2826,25 @@ function InvoicesContent() {
                 {filteredInvoices.length === 0 && (
                   <tr>
                     <td colSpan={9} className="py-12 text-center text-slate-400">
-                      Chưa có dữ liệu học phí cho lớp này trong tháng {selectedMonth}/{selectedYear}. Khi HLV thực hiện điểm danh học viên, hệ thống sẽ tự động tính học phí.
+                      <p>
+                        {totalStudentCount > 0
+                          ? paymentStatusFilter === "PENDING" && Object.keys(columnFilters).length === 0 && !searchTerm.trim()
+                            ? `Tất cả học viên của lớp này đã hoàn tất đóng học phí tháng ${selectedMonth}/${selectedYear}.`
+                            : paymentStatusFilter === "PAID" && Object.keys(columnFilters).length === 0 && !searchTerm.trim()
+                            ? `Chưa có học viên nào của lớp này đóng học phí tháng ${selectedMonth}/${selectedYear}.`
+                            : "Không tìm thấy học viên nào phù hợp với bộ lọc hiện tại."
+                          : `Chưa có dữ liệu học phí cho lớp này trong tháng ${selectedMonth}/${selectedYear}. Khi HLV thực hiện điểm danh học viên, hệ thống sẽ tự động tính học phí.`}
+                      </p>
+                      {totalStudentCount > 0 && (activeFilterCount > 0 || searchTerm.trim()) && (
+                        <button
+                          type="button"
+                          onClick={handleClearAllFilters}
+                          className="mt-2.5 inline-flex items-center gap-1 rounded bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-bold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          <span>Xem tất cả học viên</span>
+                        </button>
+                      )}
                     </td>
                   </tr>
                 )}
