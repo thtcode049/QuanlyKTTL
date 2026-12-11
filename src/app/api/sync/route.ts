@@ -1,10 +1,16 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { resolveCanonicalCoachId } from "@/lib/data-store";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   try {
+    const { searchParams } = new URL(request.url);
+    const coachId = searchParams.get("coachId")?.trim() || "";
+    const coachEmail = searchParams.get("coachEmail")?.trim() || "";
+    const isCoachScoped = Boolean(coachId || coachEmail);
+
     const [branches, users, classes, students, sessions, invoices] = await Promise.all([
       prisma.branch.findMany({ orderBy: { createdAt: "asc" } }),
       prisma.user.findMany({
@@ -65,7 +71,54 @@ export async function GET(request: Request) {
       }),
     ]);
 
-    const formattedClasses = classes.map((c) => ({
+    // Nếu đang đồng bộ ở giao diện HLV, chỉ trả về lớp học, buổi học, hóa đơn và học viên thuộc HLV đó
+    let scopedClasses = classes;
+    let scopedSessions = sessions;
+    let scopedInvoices = invoices;
+    let scopedStudents = students;
+
+    if (isCoachScoped) {
+      const targetUser = users.find(
+        (u) =>
+          (coachId && u.id === coachId) ||
+          (coachEmail && u.email?.toLowerCase() === coachEmail.toLowerCase())
+      );
+      const userCanonical = resolveCanonicalCoachId(coachId || coachEmail);
+
+      scopedClasses = classes.filter((c) => {
+        if (coachId && c.coachId === coachId) return true;
+        if (coachEmail && c.coachId.toLowerCase() === coachEmail.toLowerCase()) return true;
+        if (targetUser && (c.coachId === targetUser.id || c.coachId.toLowerCase() === targetUser.email.toLowerCase())) {
+          return true;
+        }
+        const classCoach = users.find(
+          (u) => u.id === c.coachId || u.email?.toLowerCase() === c.coachId.toLowerCase()
+        );
+        if (classCoach) {
+          if (coachId && classCoach.id === coachId) return true;
+          if (coachEmail && classCoach.email?.toLowerCase() === coachEmail.toLowerCase()) return true;
+        }
+        const classCanonical = resolveCanonicalCoachId(c.coachId);
+        return Boolean(classCanonical && userCanonical && classCanonical === userCanonical);
+      });
+
+      const coachClassIdSet = new Set(scopedClasses.map((c) => c.id));
+      scopedSessions = sessions.filter((sess) => coachClassIdSet.has(sess.classId));
+      scopedInvoices = invoices.filter((inv) => coachClassIdSet.has(inv.classId));
+
+      const allowedStudentIds = new Set<string>();
+      scopedClasses.forEach((c) => {
+        c.students.forEach((cs) => allowedStudentIds.add(cs.studentId));
+      });
+      scopedSessions.forEach((sess) => {
+        sess.records.forEach((r) => allowedStudentIds.add(r.studentId));
+      });
+      scopedInvoices.forEach((inv) => allowedStudentIds.add(inv.studentId));
+
+      scopedStudents = students.filter((s) => allowedStudentIds.has(s.id));
+    }
+
+    const formattedClasses = scopedClasses.map((c) => ({
       id: c.id,
       name: c.name,
       level: c.level,
@@ -79,7 +132,7 @@ export async function GET(request: Request) {
       studentIds: c.students.map((cs) => cs.studentId),
     }));
 
-    const formattedStudents = students.map((s) => ({
+    const formattedStudents = scopedStudents.map((s) => ({
       id: s.id,
       code: s.code || "",
       fullName: s.fullName,
@@ -100,7 +153,7 @@ export async function GET(request: Request) {
       status: (s.status as any) || "ACTIVE",
     }));
 
-    const formattedSessions = sessions.map((sess) => ({
+    const formattedSessions = scopedSessions.map((sess) => ({
       id: sess.id,
       classId: sess.classId,
       date: typeof sess.date === "string" ? sess.date : sess.date.toISOString().split("T")[0],
@@ -129,7 +182,7 @@ export async function GET(request: Request) {
           classes: formattedClasses,
           students: formattedStudents,
           sessions: formattedSessions,
-          invoices,
+          invoices: scopedInvoices,
         },
       },
       {

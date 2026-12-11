@@ -34,8 +34,10 @@ import {
   StudentData,
   resolveCanonicalCoachId,
   getCoachClasses,
+  getCoachStudents,
   getClassBranchName,
   generateNextStudentCode,
+  findDuplicateStudentByNameAndPhone,
 } from "@/lib/data-store";
 import { formatCurrencyVND } from "@/lib/vietqr";
 import { getStudentAvatarUrl } from "@/lib/chess-avatars";
@@ -67,13 +69,12 @@ export default function CoachClassesPage() {
     setCurrentCoachEmail(coachEmail);
 
     const updateDisplay = () => {
-      // Ở giao diện HLV, chỉ hiển thị lớp học do chính HLV phụ trách
+      // Ở giao diện HLV, chỉ hiển thị lớp học và học viên do chính HLV phụ trách
       const myClasses = getCoachClasses(coachId, coachEmail);
       setClasses(myClasses);
       setSelectedClassId((prev) => (myClasses.some((c) => c.id === prev) ? prev : myClasses[0]?.id || ""));
 
-      const myClassIds = myClasses.map((c) => c.id);
-      const myStudents = dataStore.students.filter((s) => s.classIds.some((cid) => myClassIds.includes(cid)));
+      const myStudents = getCoachStudents(coachId, coachEmail);
       setStudents(myStudents);
     };
 
@@ -148,9 +149,20 @@ export default function CoachClassesPage() {
   const selectedClass = classes.find((c) => c.id === selectedClassId) || classes[0];
   const branchInfo = dataStore.branches.find((b) => b.id === selectedClass?.branchId);
 
+  const refreshCoachStudents = (coachId = currentCoachId, coachEmail = currentCoachEmail) => {
+    const myStudents = getCoachStudents(coachId, coachEmail);
+    setStudents(myStudents);
+  };
+
+  // Danh sách học viên thuộc riêng HLV hiện tại chưa tham gia lớp đang chọn
+  const availableExistingStudents = students.filter(
+    (s) => s.status !== "DELETED" && !s.classIds.includes(selectedClass?.id || "")
+  );
+
   // Học sinh của lớp đang chọn
   const classStudents = students.filter(
     (s) =>
+      s.status !== "DELETED" &&
       s.classIds.includes(selectedClass?.id || "") &&
       (s.fullName.toLowerCase().includes(searchTerm.toLowerCase()) ||
         s.code.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -165,7 +177,7 @@ export default function CoachClassesPage() {
 
   // Cập nhật học sinh từ Modal Profile
   const handleStudentUpdated = (updated: StudentData) => {
-    setStudents([...dataStore.students]);
+    refreshCoachStudents();
     setProfileStudent(updated);
     showToast(`Đã cập nhật hồ sơ học viên ${updated.fullName}!`);
   };
@@ -215,7 +227,7 @@ export default function CoachClassesPage() {
     });
 
     if (updated) {
-      setStudents([...dataStore.students]);
+      refreshCoachStudents();
       setInlineEditingId(null);
       showToast(`Đã lưu thay đổi học viên ${updated.fullName}!`);
     }
@@ -237,15 +249,47 @@ export default function CoachClassesPage() {
     if (input !== null) {
       const parsed = parseFloat(input.trim());
       await dataStore.updateStudentFee(student.id, isNaN(parsed) || parsed <= 0 ? null : parsed);
-      setStudents([...dataStore.students]);
+      refreshCoachStudents();
       showToast(`Đã cập nhật học phí cho học viên ${student.fullName}!`);
     }
   };
 
-  // Thêm học viên mới vào lớp
+  // Thêm học viên mới vào lớp (tự động chống trùng Tên + SĐT trong danh sách của HLV)
   const handleCreateStudent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newStudentName.trim()) return;
+
+    const myStudents = getCoachStudents(currentCoachId, currentCoachEmail);
+    const existingDuplicate = findDuplicateStudentByNameAndPhone(
+      myStudents,
+      newStudentName,
+      newParentPhone
+    );
+
+    if (existingDuplicate) {
+      const updatedClassIds = selectedClass
+        ? Array.from(new Set([...existingDuplicate.classIds, selectedClass.id]))
+        : existingDuplicate.classIds;
+      await dataStore.updateStudent(existingDuplicate.id, {
+        classIds: updatedClassIds,
+        ...(existingDuplicate.status === "TRIAL" ? { status: "ACTIVE" } : {}),
+        ...(!existingDuplicate.birthYear && newStudentBirthYear.trim()
+          ? { birthYear: parseInt(newStudentBirthYear) }
+          : {}),
+        ...(newCustomFee ? { customFeePerSession: Number(newCustomFee) } : {}),
+      });
+      refreshCoachStudents();
+      setIsAddStudentOpen(false);
+      showToast(
+        `Học viên "${existingDuplicate.fullName}" (${existingDuplicate.code}) đã tồn tại cùng Tên & SĐT — đã tự động thêm vào lớp thay vì tạo mã trùng!`
+      );
+      setNewStudentName("");
+      setNewParentPhone("");
+      setNewStudentBirthYear("");
+      setNewStudentNotes("");
+      setNewCustomFee("");
+      return;
+    }
 
     const newCode = generateNextStudentCode(dataStore.students.map((s) => s.code));
     const newStudent: StudentData = {
@@ -259,12 +303,11 @@ export default function CoachClassesPage() {
       notes: newStudentNotes.trim(),
       classIds: selectedClass ? [selectedClass.id] : [],
       customFeePerSession: newCustomFee ? Number(newCustomFee) : undefined,
+      createdByCoachId: currentCoachId || undefined,
     };
 
     await dataStore.addStudent(newStudent);
-    const myClasses = getCoachClasses(currentCoachId, currentCoachEmail);
-    const myClassIds = myClasses.map((c) => c.id);
-    setStudents(dataStore.students.filter((s) => s.classIds.some((cid) => myClassIds.includes(cid))));
+    refreshCoachStudents();
     setIsAddStudentOpen(false);
     showToast(`Đã thêm học viên mới ${newStudent.fullName} vào lớp!`);
 
@@ -276,10 +319,11 @@ export default function CoachClassesPage() {
     setNewCustomFee("");
   };
 
-  // Ghi danh học viên đã có trong CLB vào lớp học này (Không tự đóng bảng, cho phép thêm nhiều học viên tùy ý)
+  // Ghi danh học viên đã có của HLV vào lớp học này (Không tự đóng bảng, cho phép thêm nhiều học viên tùy ý)
   const handleEnrollExisting = async (studentId: string) => {
     if (!selectedClass) return;
-    const std = dataStore.students.find((s) => s.id === studentId);
+    const myStudents = getCoachStudents(currentCoachId, currentCoachEmail);
+    const std = myStudents.find((s) => s.id === studentId);
     if (!std) return;
 
     if (!std.classIds.includes(selectedClass.id)) {
@@ -288,9 +332,7 @@ export default function CoachClassesPage() {
         classIds: updatedClassIds,
         ...(std.status === "TRIAL" ? { status: "ACTIVE" } : {}),
       });
-      const myClasses = getCoachClasses(currentCoachId, currentCoachEmail);
-      const myClassIds = myClasses.map((c) => c.id);
-      setStudents(dataStore.students.filter((s) => s.classIds.some((cid) => myClassIds.includes(cid))));
+      refreshCoachStudents();
       setSessionAddedCount((prev) => prev + 1);
       showToast(`Đã thêm "${std.fullName}" vào lớp! Tiếp tục chọn thêm học viên tùy ý.`);
       // Không tắt bảng thêm học sinh ngay, cho phép HLV tự bấm đóng khi hoàn tất
@@ -424,8 +466,7 @@ export default function CoachClassesPage() {
       const remainingClasses = getCoachClasses(currentCoachId, currentCoachEmail);
       setClasses(remainingClasses);
       setSelectedClassId(remainingClasses[0]?.id || "");
-      const myClassIds = remainingClasses.map((c) => c.id);
-      setStudents(dataStore.students.filter((s) => s.classIds.some((cid) => myClassIds.includes(cid))));
+      refreshCoachStudents();
       setIsEditClassOpen(false);
       showToast(`Đã xóa lớp học!`);
     }
@@ -438,9 +479,7 @@ export default function CoachClassesPage() {
       )
     ) {
       await dataStore.deleteStudent(student.id, selectedClass.id);
-      const myClasses = getCoachClasses(currentCoachId, currentCoachEmail);
-      const myClassIds = myClasses.map((c) => c.id);
-      setStudents(dataStore.students.filter((s) => s.status !== "DELETED" && s.classIds.some((cid) => myClassIds.includes(cid))));
+      refreshCoachStudents();
       showToast(`Đã bỏ học viên ${student.fullName} khỏi lớp (hồ sơ vẫn được giữ lại)!`);
     }
   };
@@ -1110,7 +1149,7 @@ export default function CoachClassesPage() {
                   Thêm Học Viên Vào Lớp {selectedClass?.name}
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  Chọn học viên đã có trong CLB hoặc tạo mới học viên mới tinh
+                  Chọn học viên đã có trong các lớp của bạn hoặc tạo mới học viên
                 </p>
               </div>
               <button
@@ -1136,7 +1175,7 @@ export default function CoachClassesPage() {
                 }`}
               >
                 <Users className="h-3.5 w-3.5 text-brand-primary" />
-                <span>Có Sẵn ({dataStore.students.filter((s) => s.status !== "DELETED" && !s.classIds.includes(selectedClass?.id || "")).length})</span>
+                <span>Có Sẵn ({availableExistingStudents.length})</span>
               </button>
 
               <button
@@ -1185,8 +1224,7 @@ export default function CoachClassesPage() {
                 </div>
 
                 <div className="max-h-64 overflow-y-auto space-y-2 pr-1 divide-y divide-slate-100">
-                  {dataStore.students
-                    .filter((s) => s.status !== "DELETED" && !s.classIds.includes(selectedClass?.id || ""))
+                  {availableExistingStudents
                     .filter(
                       (s) =>
                         s.fullName.toLowerCase().includes(existingSearch.toLowerCase()) ||
@@ -1194,7 +1232,7 @@ export default function CoachClassesPage() {
                         s.parentPhone.includes(existingSearch)
                     )
                     .map((std, idx) => {
-                      const enrolledOtherClasses = dataStore.classes.filter((c) =>
+                      const enrolledOtherClasses = classes.filter((c) =>
                         std.classIds.includes(c.id)
                       );
 
@@ -1241,9 +1279,9 @@ export default function CoachClassesPage() {
                         );
                       })}
 
-                    {dataStore.students.filter((s) => s.status !== "DELETED" && !s.classIds.includes(selectedClass?.id || "")).length === 0 && (
+                    {availableExistingStudents.length === 0 && (
                       <div className="py-8 text-center text-xs text-slate-500">
-                        Tất cả học viên trong CLB đã được ghi danh vào lớp này.
+                        Tất cả học viên của bạn đã được ghi danh vào lớp này.
                       </div>
                     )}
                   </div>
@@ -1310,10 +1348,10 @@ export default function CoachClassesPage() {
                       className="mt-1 w-full rounded border border-slate-200 p-2 focus:border-brand-primary focus:outline-none font-mono"
                     />
                     {newParentPhone.trim().length >= 8 &&
-                      dataStore.students.some((s) => s.status !== "DELETED" && s.parentPhone.includes(newParentPhone.trim())) && (
+                      students.some((s) => s.status !== "DELETED" && s.parentPhone.includes(newParentPhone.trim())) && (
                         <div className="mt-1.5 rounded bg-amber-50 p-2 text-[11px] text-amber-800 border border-amber-200 flex items-center justify-between">
                           <span>
-                            ℹ️ Phát hiện SĐT này đã có học viên trong CLB.
+                            ℹ️ Phát hiện SĐT này đã có trong danh sách học viên của bạn.
                           </span>
                           <button
                             type="button"
@@ -1730,11 +1768,11 @@ export default function CoachClassesPage() {
         isOpen={isBatchImportOpen}
         onClose={() => setIsBatchImportOpen(false)}
         availableClasses={classes}
+        existingStudents={students}
+        coachId={currentCoachId}
         initialClassId={selectedClass?.id}
         onImportSuccess={(count) => {
-          const myClasses = getCoachClasses(currentCoachId, currentCoachEmail);
-          const myClassIds = myClasses.map((c) => c.id);
-          setStudents(dataStore.students.filter((s) => s.classIds.some((cid) => myClassIds.includes(cid))));
+          refreshCoachStudents();
           showToast(`Đã thêm thành công ${count} học viên vào lớp ${selectedClass?.name || ""}!`);
         }}
       />

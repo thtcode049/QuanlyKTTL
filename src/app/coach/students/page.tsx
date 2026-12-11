@@ -336,7 +336,7 @@ export default function StudentsDirectoryPage() {
             Quản Lý Hồ Sơ Học Viên
           </h1>
           <p className="mt-0.5 text-xs text-slate-500">
-            Tổng hợp toàn bộ học viên các cơ sở, ảnh hồ sơ, thông tin liên hệ và tiến độ rèn luyện cờ vua.
+            Quản lý hồ sơ học viên các lớp bạn phụ trách, ảnh đại diện, thông tin liên hệ và tiến độ rèn luyện cờ vua.
           </p>
         </div>
 
@@ -610,6 +610,8 @@ export default function StudentsDirectoryPage() {
         onClose={() => setIsBatchImportOpen(false)}
         onImportSuccess={handleImportSuccess}
         availableClasses={coachClasses}
+        existingStudents={students}
+        coachId={currentCoachId}
       />
     </div>
   );

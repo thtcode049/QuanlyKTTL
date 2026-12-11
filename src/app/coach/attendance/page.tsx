@@ -42,16 +42,20 @@ import {
   ClassroomData,
   StudentData,
   getCoachClasses,
+  getCoachStudents,
   STANDARD_BOOKS,
   DEFAULT_LUNCH_FEE,
   BookItem,
   parseRecordBooks,
   serializeBooksToRecord,
   isTrialRecord,
+  isMakeupRecord,
   hasUsedFreeTrial,
   TRIAL_NOTE_TAG,
+  MAKEUP_NOTE_TAG,
   matchesMonthYear,
   generateNextStudentCode,
+  findDuplicateStudentByNameAndPhone,
 } from "@/lib/data-store";
 import {
   formatLocalDate,
@@ -81,13 +85,15 @@ function AttendanceContent() {
   const [saveSuccess, setSaveSuccess] = useState<boolean>(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [dataRefreshTrigger, setDataRefreshTrigger] = useState<number>(0);
+  const [syncVersion, setSyncVersion] = useState<number>(0);
 
   const hasUserSelectedClassRef = useRef<boolean>(false);
   const hasUserSelectedDateRef = useRef<boolean>(false);
 
-  // Danh sách ID học viên học bù và học thử trong buổi học này
+  // Danh sách ID học viên học bù, học thử và học viên cũ (từng học bình thường ở buổi cũ rồi mới rời lớp)
   const [makeupStudentIds, setMakeupStudentIds] = useState<string[]>([]);
   const [trialStudentIds, setTrialStudentIds] = useState<string[]>([]);
+  const [formerStudentIds, setFormerStudentIds] = useState<string[]>([]);
 
   // Modal State: Thêm học viên / Học bù / Học thử
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -177,19 +183,27 @@ function AttendanceContent() {
     dataStore.syncWithDatabase().then(() => {
       updateDisplay();
       setDataRefreshTrigger((prev) => prev + 1);
+      setSyncVersion((prev) => prev + 1);
     });
   }, [searchParams]);
 
   // Lớp đang chọn
   const selectedClass = classes.find((c) => c.id === selectedClassId) || classes[0];
 
-  // Danh sách học viên chính thức của lớp
+  // Danh sách học viên chính thức hiện tại của lớp
   const classStudents = useMemo(() => {
     if (!selectedClass) return [];
     return dataStore.students.filter((s) => s.status !== "DELETED" && s.classIds.includes(selectedClass.id));
   }, [selectedClass, dataRefreshTrigger]);
 
-  // Danh sách học viên học bù trong buổi này (chưa thuộc danh sách chính thức)
+  // Danh sách học viên từng học chính thức ở buổi học cũ này nhưng sau đó đã nghỉ / xóa khỏi lớp (KHÔNG gắn nhãn Học bù)
+  const formerStudents = useMemo(() => {
+    return dataStore.students.filter(
+      (s) => formerStudentIds.includes(s.id) && !classStudents.some((cs) => cs.id === s.id)
+    );
+  }, [formerStudentIds, classStudents, dataRefreshTrigger]);
+
+  // Danh sách học viên học bù thực sự trong buổi này (được gắn nhãn [Học bù] hoặc thêm từ tab Học bù)
   const makeupStudents = useMemo(() => {
     return dataStore.students.filter(
       (s) => makeupStudentIds.includes(s.id) && !classStudents.some((cs) => cs.id === s.id)
@@ -203,15 +217,15 @@ function AttendanceContent() {
     );
   }, [trialStudentIds, classStudents, dataRefreshTrigger]);
 
-  // Toàn bộ học sinh tham gia buổi học hôm nay (chính thức + học bù + học thử)
+  // Toàn bộ học sinh tham gia buổi học này (chính thức + học viên cũ ở buổi đã lưu + học bù + học thử)
   const sessionStudents = useMemo(() => {
     const seen = new Set<string>();
-    return [...classStudents, ...makeupStudents, ...trialStudents].filter((s) => {
+    return [...classStudents, ...formerStudents, ...makeupStudents, ...trialStudents].filter((s) => {
       if (seen.has(s.id)) return false;
       seen.add(s.id);
       return true;
     });
-  }, [classStudents, makeupStudents, trialStudents]);
+  }, [classStudents, formerStudents, makeupStudents, trialStudents]);
 
   // State điểm danh hiện tại: studentId -> { status, note, hasBook, books, hasLunch, lunchFee, hasOther, otherFeeTitle, otherFeePrice, surchargeOpen }
   const [records, setRecords] = useState<
@@ -243,9 +257,10 @@ function AttendanceContent() {
       (s) => s.classId === selectedClass.id && s.date === sessionDate
     );
 
-    // Xác định học viên học thử & học bù từ buổi học đã lưu trước đó (nếu có)
+    // Xác định học viên học thử, học bù thực sự và học viên cũ (từng học bình thường ở buổi cũ rồi mới rời lớp)
     const initialMakeupIds: string[] = [];
     const initialTrialIds: string[] = [];
+    const initialFormerIds: string[] = [];
     if (existingSession) {
       existingSession.records.forEach((rec) => {
         if (isTrialRecord(rec)) {
@@ -253,16 +268,24 @@ function AttendanceContent() {
             initialTrialIds.push(rec.studentId);
           }
         } else if (!classStudents.some((cs) => cs.id === rec.studentId)) {
-          if (!initialMakeupIds.includes(rec.studentId)) {
-            initialMakeupIds.push(rec.studentId);
+          if (isMakeupRecord(rec)) {
+            if (!initialMakeupIds.includes(rec.studentId)) {
+              initialMakeupIds.push(rec.studentId);
+            }
+          } else {
+            // Học viên từng học chính thức tại thời điểm buổi học cũ này, sau đó đã rời/xóa khỏi lớp
+            if (!initialFormerIds.includes(rec.studentId)) {
+              initialFormerIds.push(rec.studentId);
+            }
           }
         }
       });
     }
     setMakeupStudentIds(initialMakeupIds);
     setTrialStudentIds(initialTrialIds);
+    setFormerStudentIds(initialFormerIds);
 
-    const extraIds = Array.from(new Set([...initialMakeupIds, ...initialTrialIds]));
+    const extraIds = Array.from(new Set([...initialFormerIds, ...initialMakeupIds, ...initialTrialIds]));
     const extraStds = dataStore.students.filter(
       (s) => extraIds.includes(s.id) && !classStudents.some((cs) => cs.id === s.id)
     );
@@ -292,7 +315,8 @@ function AttendanceContent() {
         const r = existingSession.records.find((rec) => rec.studentId === std.id);
         const isTrial = initialTrialIds.includes(std.id);
         const isMakeup = !isTrial && initialMakeupIds.includes(std.id);
-        const notInOriginalSession = !r && !isMakeup && !isTrial;
+        const isFormer = !isTrial && !isMakeup && initialFormerIds.includes(std.id);
+        const notInOriginalSession = !r && !isMakeup && !isTrial && !isFormer;
         const parsedBooks = parseRecordBooks(r);
         const hasBook = parsedBooks.length > 0;
         const hasLunch = !!(r?.lunchFee && r.lunchFee > 0);
@@ -300,7 +324,7 @@ function AttendanceContent() {
 
         initial[std.id] = {
           status: r ? r.status : "ABSENT",
-          note: r?.coachNote || (isTrial ? TRIAL_NOTE_TAG : isMakeup ? "Học bù" : ""),
+          note: r?.coachNote || (isTrial ? TRIAL_NOTE_TAG : isMakeup ? MAKEUP_NOTE_TAG : ""),
           hasBook,
           books: hasBook ? parsedBooks : [{ title: STANDARD_BOOKS[0].title, price: STANDARD_BOOKS[0].price }],
           hasLunch,
@@ -321,7 +345,7 @@ function AttendanceContent() {
         const isBeforeJoinDate = Boolean(!isMakeup && !isTrial && joinedDate && sessionDate < joinedDate);
         initial[std.id] = {
           status: isBeforeJoinDate ? "ABSENT" : "PRESENT",
-          note: isTrial ? TRIAL_NOTE_TAG : isMakeup ? "Học bù" : "",
+          note: isTrial ? TRIAL_NOTE_TAG : isMakeup ? MAKEUP_NOTE_TAG : "",
           hasBook: false,
           books: [{ title: STANDARD_BOOKS[0].title, price: STANDARD_BOOKS[0].price }],
           hasLunch: false,
@@ -336,14 +360,14 @@ function AttendanceContent() {
     }
 
     setRecords(initial);
-  }, [selectedClassId, sessionDate, selectedClass?.id]);
+  }, [selectedClassId, sessionDate, selectedClass?.id, syncVersion]);
 
   const getDefaultRecord = (studentId: string) => {
     const isTrial = trialStudentIds.includes(studentId);
     const isMakeup = !isTrial && makeupStudentIds.includes(studentId);
     return {
       status: "PRESENT" as const,
-      note: isTrial ? TRIAL_NOTE_TAG : isMakeup ? "Học bù" : "",
+      note: isTrial ? TRIAL_NOTE_TAG : isMakeup ? MAKEUP_NOTE_TAG : "",
       hasBook: false,
       books: [{ title: STANDARD_BOOKS[0].title, price: STANDARD_BOOKS[0].price }],
       hasLunch: false,
@@ -610,8 +634,8 @@ function AttendanceContent() {
         let note = current?.note || "";
         if (isTrial && !note.toLowerCase().includes("[học thử]")) {
           note = note ? `${TRIAL_NOTE_TAG} ${note}` : TRIAL_NOTE_TAG;
-        } else if (isMakeup && !note.includes("Học bù")) {
-          note = note ? `[Học bù] ${note}` : "[Học bù]";
+        } else if (isMakeup && !note.toLowerCase().includes("[học bù]")) {
+          note = note ? `${MAKEUP_NOTE_TAG} ${note}` : MAKEUP_NOTE_TAG;
         }
 
         const serializedBooks = current?.hasBook
@@ -780,6 +804,31 @@ function AttendanceContent() {
 
     const birthYear = Number(newStudentForm.birthYear) || 2018;
     const customFee = newStudentForm.customFee.trim() ? parseFloat(newStudentForm.customFee) : undefined;
+
+    // Chống tạo trùng mã HS khi cùng Tên + SĐT thật đã tồn tại trong danh sách học viên của chính HLV này
+    const myCoachStudents = getCoachStudents(currentCoachId, currentCoachEmail);
+    const existingDuplicate = findDuplicateStudentByNameAndPhone(
+      myCoachStudents,
+      newStudentForm.fullName,
+      newStudentForm.parentPhone
+    );
+
+    if (existingDuplicate) {
+      await handleAddExistingStudent(existingDuplicate);
+      setNewStudentForm({
+        fullName: "",
+        birthYear: 2018,
+        parentName: "",
+        parentPhone: "",
+        customFee: "",
+        notes: "",
+      });
+      showToast(
+        `Học viên "${existingDuplicate.fullName}" (${existingDuplicate.code}) đã tồn tại cùng Tên & SĐT — đã tự động dùng lại hồ sơ có sẵn!`
+      );
+      return;
+    }
+
     const generatedCode = generateNextStudentCode(dataStore.students.map((s) => s.code));
 
     if (addTab === "MAKEUP") {
@@ -796,6 +845,7 @@ function AttendanceContent() {
         classIds: [], // Không thêm classId của lớp này!
         customFeePerSession: customFee,
         status: "ACTIVE",
+        createdByCoachId: currentCoachId || undefined,
       };
 
       const created = await dataStore.addStudent(newStudent);
@@ -834,6 +884,7 @@ function AttendanceContent() {
         classIds: [],
         customFeePerSession: customFee,
         status: "TRIAL",
+        createdByCoachId: currentCoachId || undefined,
       };
 
       const created = await dataStore.addStudent(newStudent);
@@ -872,6 +923,7 @@ function AttendanceContent() {
         classIds: [selectedClass.id],
         customFeePerSession: customFee,
         status: "ACTIVE",
+        createdByCoachId: currentCoachId || undefined,
       };
 
       const created = await dataStore.addStudent(newStudent);
@@ -947,6 +999,7 @@ function AttendanceContent() {
   const handleDeleteStudent = async (student: StudentData) => {
     const isTrial = trialStudentIds.includes(student.id) && !classStudents.some((cs) => cs.id === student.id);
     const isMakeup = !isTrial && makeupStudentIds.includes(student.id);
+    const isFormer = !isTrial && !isMakeup && formerStudentIds.includes(student.id);
 
     if (isTrial) {
       // Học sinh học thử: Chỉ cần xóa khỏi buổi học hiện tại
@@ -970,16 +1023,28 @@ function AttendanceContent() {
         });
         showToast(`Đã xóa học sinh học bù "${student.fullName}" khỏi buổi học này!`);
       }
+    } else if (isFormer) {
+      // Học viên đã rời lớp xuất hiện trong buổi học cũ: Chỉ xóa bản ghi khỏi buổi học này (bấm Lưu để cập nhật)
+      if (window.confirm(`Xóa bản ghi điểm danh của "${student.fullName}" khỏi buổi học ngày ${sessionDate}?`)) {
+        setFormerStudentIds((prev) => prev.filter((id) => id !== student.id));
+        setRecords((prev) => {
+          const next = { ...prev };
+          delete next[student.id];
+          return next;
+        });
+        showToast(`Đã xóa "${student.fullName}" khỏi buổi học này. Bấm "Lưu Điểm Danh" để cập nhật!`);
+      }
     } else {
       // Học sinh chính thức: Xóa khỏi danh sách lớp
       if (
         window.confirm(
-          `Bạn có chắc chắn muốn xóa học viên "${student.fullName}" khỏi lớp "${selectedClass?.name}" không?`
+          `Bạn có chắc chắn muốn xóa học viên "${student.fullName}" khỏi lớp "${selectedClass?.name}" không?\n(Lịch sử điểm danh các buổi cũ vẫn được giữ nguyên, các buổi sau sẽ không hiện tên em này nữa.)`
         )
       ) {
         if (selectedClass) {
           await dataStore.deleteStudent(student.id, selectedClass.id);
         }
+        setFormerStudentIds((prev) => prev.filter((id) => id !== student.id));
         setRecords((prev) => {
           const next = { ...prev };
           delete next[student.id];
@@ -991,9 +1056,10 @@ function AttendanceContent() {
     }
   };
 
-  // Danh sách học sinh có sẵn từ hệ thống để thêm vào buổi học/lớp
+  // Danh sách học sinh có sẵn của CHÍNH HLV này (cách ly hoàn toàn học viên của HLV khác)
   const candidateStudents = useMemo(() => {
-    return dataStore.students
+    const myStudents = getCoachStudents(currentCoachId, currentCoachEmail);
+    return myStudents
       .filter((s) => s.status !== "DELETED" && !sessionStudents.some((cur) => cur.id === s.id))
       .filter((s) => {
         if (!studentSearchKeyword.trim()) return true;
@@ -1004,7 +1070,7 @@ function AttendanceContent() {
           (s.code && s.code.toLowerCase().includes(kw))
         );
       });
-  }, [sessionStudents, studentSearchKeyword, dataRefreshTrigger]);
+  }, [currentCoachId, currentCoachEmail, sessionStudents, studentSearchKeyword, dataRefreshTrigger]);
 
   // Thống kê nhanh buổi học
   const presentCount = sessionStudents.filter(
@@ -1378,7 +1444,7 @@ function AttendanceContent() {
                   Sĩ số buổi này: <strong className="text-slate-900">{sessionStudents.length} học viên</strong>
                   {(makeupStudents.length > 0 || trialStudents.length > 0) && (
                     <span className="ml-1 font-semibold text-slate-700">
-                      ({classStudents.length} chính thức
+                      ({classStudents.length + formerStudents.length} chính thức
                       {makeupStudents.length > 0 && (
                         <span className="text-purple-700"> + {makeupStudents.length} học bù</span>
                       )}
@@ -1582,7 +1648,11 @@ function AttendanceContent() {
                             type="button"
                             onClick={() => handleDeleteStudent(std)}
                             className="rounded p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                            title={isTrial || isMakeup ? "Xóa khỏi buổi học này" : "Xóa khỏi danh sách lớp"}
+                            title={
+                              isTrial || isMakeup || !isOfficialInClass
+                                ? "Xóa khỏi buổi học này"
+                                : "Xóa khỏi danh sách lớp"
+                            }
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -2073,7 +2143,7 @@ function AttendanceContent() {
                   onChange={() => setAddMode("SELECT")}
                   className="text-brand-primary focus:ring-brand-primary"
                 />
-                <span>Chọn học sinh có sẵn từ CLB</span>
+                <span>Chọn học sinh có sẵn của tôi</span>
               </label>
               <label className="flex items-center gap-1.5 cursor-pointer">
                 <input

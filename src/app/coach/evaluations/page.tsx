@@ -62,7 +62,8 @@ export default function CoachEvaluationsPage() {
   }, []);
 
   const selectedStudent = students.find((s) => s.id === selectedStudentId) || students[0];
-  const selectedStudentClass = dataStore.classes.find((c) => selectedStudent?.classIds?.includes(c.id));
+  const myClasses = getCoachClasses(currentCoachId);
+  const selectedStudentClass = myClasses.find((c) => selectedStudent?.classIds?.includes(c.id));
 
   // Lấy đánh giá của học viên
   const currentEval =

@@ -237,9 +237,49 @@ export interface StudentData {
   school?: string; // Trường học
   joinDate?: string; // Ngày nhập học (YYYY-MM-DD)
   status?: 'ACTIVE' | 'PAUSED' | 'DROPPED' | 'DELETED' | 'TRIAL'; // Trạng thái học tập (TRIAL = học thử, DELETED = đã xóa ở hồ sơ, giữ lịch sử)
+  createdByCoachId?: string; // ID HLV tạo học viên (giúp giữ phạm vi riêng khi học viên chưa xếp lớp)
 }
 
 export const TRIAL_NOTE_TAG = "[Học thử]";
+export const MAKEUP_NOTE_TAG = "[Học bù]";
+
+/**
+ * Chuẩn hóa tên học viên để so khớp trùng lặp (bỏ khoảng trắng thừa, không phân biệt hoa thường)
+ */
+export function normalizeStudentNameForMatch(name?: string | null): string {
+  return String(name || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+}
+
+/**
+ * Chuẩn hóa số điện thoại thực tế để so khớp trùng lặp.
+ * Trả về chuỗi rỗng nếu thiếu số (< 8 chữ số) hoặc là số giả lặp 1 chữ số (VD: 1111111111, 0000000000).
+ */
+export function normalizeRealPhoneForMatch(phone?: string | null): string {
+  const digits = String(phone || "").replace(/\D/g, "");
+  if (digits.length < 8) return "";
+  if (/^(\d)\1+$/.test(digits)) return "";
+  return digits;
+}
+
+/**
+ * Tìm học viên đã tồn tại trong danh sách trùng CẢ Họ Tên VÀ Số Điện Thoại thực tế.
+ */
+export function findDuplicateStudentByNameAndPhone<
+  T extends { fullName?: string | null; parentPhone?: string | null; status?: string | null }
+>(students: T[], fullName?: string | null, parentPhone?: string | null): T | undefined {
+  const normName = normalizeStudentNameForMatch(fullName);
+  const normPhone = normalizeRealPhoneForMatch(parentPhone);
+  if (!normName || !normPhone) return undefined;
+  return students.find(
+    (s) =>
+      s.status !== "DELETED" &&
+      normalizeStudentNameForMatch(s.fullName) === normName &&
+      normalizeRealPhoneForMatch(s.parentPhone) === normPhone
+  );
+}
 
 /**
  * Kiểm tra bản ghi điểm danh có phải buổi học thử miễn phí hay không
@@ -249,6 +289,17 @@ export function isTrialRecord(rec?: { isTrial?: boolean; coachNote?: string | nu
   if (rec.isTrial === true) return true;
   const note = (rec.coachNote || "").toLowerCase();
   return note.includes("[học thử]");
+}
+
+/**
+ * Kiểm tra bản ghi điểm danh có phải buổi học bù thực sự hay không (chỉ khi được gắn nhãn [Học bù]).
+ * Học viên cũ từng học chính thức của lớp rồi mới rời/xóa khỏi lớp sau đó sẽ KHÔNG bị coi là học bù.
+ */
+export function isMakeupRecord(rec?: { isMakeup?: boolean; coachNote?: string | null }): boolean {
+  if (!rec) return false;
+  if (rec.isMakeup === true) return true;
+  const note = (rec.coachNote || "").toLowerCase();
+  return note.includes("[học bù]");
 }
 
 /**
@@ -1014,7 +1065,24 @@ class InMemoryDataStore {
   public async syncWithDatabase(): Promise<boolean> {
     try {
       if (typeof window === "undefined") return false;
-      const res = await fetch("/api/sync", { cache: "no-store" });
+      let syncUrl = "/api/sync";
+      try {
+        const storedUser = localStorage.getItem("kttll_user");
+        const pathname = window.location?.pathname || "";
+        if (storedUser) {
+          const u = JSON.parse(storedUser);
+          const isCoachRoute = pathname.startsWith("/coach");
+          const isCoachOnly = u.role === "COACH" && !u.hasAdminAccess;
+          if ((isCoachRoute || isCoachOnly) && (u.id || u.email)) {
+            const params = new URLSearchParams();
+            if (u.id) params.set("coachId", String(u.id));
+            if (u.email) params.set("coachEmail", String(u.email));
+            syncUrl = `/api/sync?${params.toString()}`;
+          }
+        }
+      } catch (e) {}
+
+      const res = await fetch(syncUrl, { cache: "no-store" });
       if (!res.ok) return false;
       const json = await res.json();
       if (json.success && json.data) {
@@ -1320,17 +1388,31 @@ class InMemoryDataStore {
           const oldId = student.id;
           const newId = created.id;
 
-          // Cập nhật ID học viên chuẩn từ database
-          const idx = this.students.findIndex((s) => s.id === oldId || s.id === newId);
-          if (idx >= 0) {
-            this.students[idx] = {
-              ...this.students[idx],
+          // Cập nhật ID & mã học viên chuẩn từ database (đồng thời loại bỏ bản tạm nếu server gộp vào hồ sơ cũ)
+          const existingRealIdx = this.students.findIndex((s) => s.id === newId);
+          if (existingRealIdx >= 0) {
+            this.students[existingRealIdx] = {
+              ...this.students[existingRealIdx],
               ...created,
               id: newId,
-              classIds: created.classIds || student.classIds,
+              classIds: created.classIds || this.students[existingRealIdx].classIds,
             };
+            if (oldId !== newId) {
+              this.students = this.students.filter((s) => s.id !== oldId);
+            }
+          } else {
+            const tempIdx = this.students.findIndex((s) => s.id === oldId);
+            if (tempIdx >= 0) {
+              this.students[tempIdx] = {
+                ...this.students[tempIdx],
+                ...created,
+                id: newId,
+                classIds: created.classIds || student.classIds,
+              };
+            }
           }
           student.id = newId;
+          if (created.code) student.code = created.code;
 
           // Cập nhật mã học sinh trong các bảng điểm danh session nếu có
           this.sessions.forEach((sess) => {
@@ -1381,13 +1463,26 @@ class InMemoryDataStore {
         const data = await res.json();
         if (data.success && Array.isArray(data.created)) {
           data.created.forEach((createdStd: any) => {
-            const localStd = this.students.find(
-              (s) => s.parentPhone === createdStd.parentPhone && s.fullName === createdStd.fullName
+            const tempStd = this.students.find(
+              (s) =>
+                s.id.startsWith("std-bulk-") &&
+                normalizeStudentNameForMatch(s.fullName) === normalizeStudentNameForMatch(createdStd.fullName) &&
+                s.parentPhone === createdStd.parentPhone
             );
-            if (localStd && localStd.id.startsWith("std-bulk-")) {
-              localStd.id = createdStd.id;
+            const existingReal = this.students.find((s) => s.id === createdStd.id);
+            if (existingReal) {
+              existingReal.classIds = createdStd.classIds || existingReal.classIds;
+              if (createdStd.code) existingReal.code = createdStd.code;
+              if (tempStd && tempStd.id !== existingReal.id) {
+                this.students = this.students.filter((s) => s.id !== tempStd.id);
+              }
+            } else if (tempStd) {
+              tempStd.id = createdStd.id;
+              if (createdStd.code) tempStd.code = createdStd.code;
+              if (createdStd.classIds) tempStd.classIds = createdStd.classIds;
             }
           });
+          this.recalculateAllInvoices(this.lastCalculatedMonth, this.lastCalculatedYear);
           this.saveToLocalStorage();
         }
         return { success: true, count: data.count || newStudents.length };
@@ -2552,43 +2647,49 @@ export function isActiveStudent(student: StudentData): boolean {
 }
 
 /**
- * Lấy danh sách học viên của riêng Huấn luyện viên
+ * Lấy danh sách học viên của riêng Huấn luyện viên (cách ly hoàn toàn với HLV khác).
  * Bao gồm:
  * - Học viên đang học trong các lớp của HLV
- * - Học viên chưa xếp lớp (classIds rỗng, VD: vừa bị bỏ khỏi lớp) và không bị gán riêng cho lớp của HLV khác
- * Loại trừ hoàn toàn học viên đã xóa ở hồ sơ (status === "DELETED").
+ * - Học viên chưa xếp lớp (classIds rỗng, VD: học thử/học bù/vừa rời lớp) nhưng CÓ lịch sử trong lớp của chính HLV này hoặc vừa được chính HLV này tạo
+ * Loại trừ hoàn toàn học viên đã xóa ở hồ sơ (status === "DELETED") và học viên thuộc HLV khác.
  */
 export function getCoachStudents(coachId?: string, coachEmail?: string): StudentData[] {
   if (!coachId && !coachEmail) return [];
   const coachClasses = getCoachClasses(coachId, coachEmail);
   const classIds = new Set(coachClasses.map((c) => c.id));
+  const myCanonical = resolveCanonicalCoachId(coachId || coachEmail);
 
-  // Tập các studentId đã từng có mặt/hóa đơn trong lớp của HLV khác (để không lẫn học viên chưa xếp lớp của HLV khác nếu có)
-  const otherCoachClassIds = new Set(
-    dataStore.classes.filter((c) => !classIds.has(c.id)).map((c) => c.id)
-  );
   const studentsWithHistoryInMyClasses = new Set<string>();
-  const studentsWithHistoryInOtherClasses = new Set<string>();
 
   for (const sess of dataStore.sessions) {
-    const inMine = classIds.has(sess.classId);
-    const inOther = otherCoachClassIds.has(sess.classId);
+    if (!classIds.has(sess.classId)) continue;
     for (const r of sess.records) {
-      if (inMine) studentsWithHistoryInMyClasses.add(r.studentId);
-      if (inOther) studentsWithHistoryInOtherClasses.add(r.studentId);
+      studentsWithHistoryInMyClasses.add(r.studentId);
+    }
+  }
+  for (const inv of dataStore.invoices) {
+    if (classIds.has(inv.classId)) {
+      studentsWithHistoryInMyClasses.add(inv.studentId);
     }
   }
 
   return dataStore.students.filter((s) => {
     if (s.status === "DELETED") return false;
+    // 1. Đang ghi danh ở ít nhất 1 lớp của HLV này
     if (s.classIds.some((cid) => classIds.has(cid))) return true;
-    // Học viên chưa có lớp nào (vừa bị bỏ khỏi lớp hoặc mới tạo):
-    // Hiển thị nếu từng học lớp của HLV này, hoặc chưa từng gắn với lớp HLV khác
+    // 2. Chưa xếp lớp (classIds rỗng): CHỈ hiển thị nếu có lịch sử tại lớp của chính HLV này hoặc do chính HLV này tạo
     if (s.classIds.length === 0) {
-      return (
-        studentsWithHistoryInMyClasses.has(s.id) ||
-        !studentsWithHistoryInOtherClasses.has(s.id)
-      );
+      if (studentsWithHistoryInMyClasses.has(s.id)) return true;
+      if (s.createdByCoachId) {
+        const creatorCanonical = resolveCanonicalCoachId(s.createdByCoachId);
+        if (
+          s.createdByCoachId === coachId ||
+          (coachEmail && s.createdByCoachId.toLowerCase() === coachEmail.toLowerCase()) ||
+          (myCanonical && creatorCanonical && myCanonical === creatorCanonical)
+        ) {
+          return true;
+        }
+      }
     }
     return false;
   });

@@ -21,7 +21,14 @@ import {
   UserPlus,
 } from "lucide-react";
 import confetti from "canvas-confetti";
-import { ClassroomData, StudentData, dataStore, getNextStudentCodeNumber } from "@/lib/data-store";
+import {
+  ClassroomData,
+  StudentData,
+  dataStore,
+  getNextStudentCodeNumber,
+  normalizeStudentNameForMatch,
+  normalizeRealPhoneForMatch,
+} from "@/lib/data-store";
 import {
   downloadStudentImportTemplate,
   EditableStudentRow,
@@ -39,6 +46,8 @@ interface BatchImportStudentsModalProps {
   isOpen: boolean;
   onClose: () => void;
   availableClasses: ClassroomData[];
+  existingStudents?: StudentData[];
+  coachId?: string;
   initialClassId?: string;
   onImportSuccess?: (count: number) => void;
 }
@@ -55,6 +64,8 @@ export const BatchImportStudentsModal: React.FC<BatchImportStudentsModalProps> =
   isOpen,
   onClose,
   availableClasses,
+  existingStudents,
+  coachId,
   initialClassId,
   onImportSuccess,
 }) => {
@@ -476,25 +487,44 @@ export const BatchImportStudentsModal: React.FC<BatchImportStudentsModalProps> =
       return;
     }
 
-    // Kiểm tra xem có học viên nào trùng tên hoặc trùng liên hệ (SĐT) với học viên trong hệ thống không
+    // Chỉ kiểm tra trùng lặp trong phạm vi học viên của CHÍNH HLV này (cách ly hoàn toàn HLV khác & bỏ qua hồ sơ đã xóa)
+    const availableClassIdSet = new Set(availableClasses.map((c) => c.id));
+    const scopedExistingStudents = (
+      existingStudents
+        ? existingStudents
+        : dataStore.students.filter((s) => s.classIds.some((cid) => availableClassIdSet.has(cid)))
+    ).filter((s) => s.status !== "DELETED");
+
     const duplicates: DuplicateResolution[] = [];
     validRows.forEach((r, idx) => {
-      const cleanName = r.fullName.trim().toLowerCase();
-      const cleanPhone = normalizePhoneNumber(r.parentPhone);
+      const cleanName = normalizeStudentNameForMatch(r.fullName);
+      const cleanPhone = normalizeRealPhoneForMatch(normalizePhoneNumber(r.parentPhone));
 
-      const match = dataStore.students.find((s) => {
-        const sName = s.fullName.trim().toLowerCase();
-        const sPhone = normalizePhoneNumber(s.parentPhone);
-        const nameMatch = sName === cleanName;
-        const phoneMatch = cleanPhone.length >= 8 && sPhone.length >= 8 && sPhone === cleanPhone;
-        return nameMatch || phoneMatch;
-      });
+      // Ưu tiên khớp chính xác cả Tên + SĐT trước, sau đó mới tới khớp Tên hoặc SĐT
+      const exactMatch =
+        cleanPhone
+          ? scopedExistingStudents.find(
+              (s) =>
+                normalizeStudentNameForMatch(s.fullName) === cleanName &&
+                normalizeRealPhoneForMatch(s.parentPhone) === cleanPhone
+            )
+          : undefined;
+
+      const match =
+        exactMatch ||
+        scopedExistingStudents.find((s) => {
+          const sName = normalizeStudentNameForMatch(s.fullName);
+          const sPhone = normalizeRealPhoneForMatch(s.parentPhone);
+          const nameMatch = sName === cleanName;
+          const phoneMatch = Boolean(cleanPhone && sPhone && sPhone === cleanPhone);
+          return nameMatch || phoneMatch;
+        });
 
       if (match) {
-        const sName = match.fullName.trim().toLowerCase();
-        const sPhone = normalizePhoneNumber(match.parentPhone);
+        const sName = normalizeStudentNameForMatch(match.fullName);
+        const sPhone = normalizeRealPhoneForMatch(match.parentPhone);
         const nameMatch = sName === cleanName;
-        const phoneMatch = cleanPhone.length >= 8 && sPhone.length >= 8 && sPhone === cleanPhone;
+        const phoneMatch = Boolean(cleanPhone && sPhone && sPhone === cleanPhone);
         const matchType: "BOTH" | "NAME" | "PHONE" =
           nameMatch && phoneMatch ? "BOTH" : nameMatch ? "NAME" : "PHONE";
 
@@ -503,7 +533,7 @@ export const BatchImportStudentsModal: React.FC<BatchImportStudentsModalProps> =
           row: r,
           matchedStudent: match,
           matchType,
-          action: "USE_EXISTING", // Mặc định: Lấy từ danh sách cũ (gán vào lớp này)
+          action: "USE_EXISTING", // Mặc định: Lấy từ danh sách cũ của HLV (gán vào lớp này)
         });
       }
     });
@@ -580,6 +610,29 @@ export const BatchImportStudentsModal: React.FC<BatchImportStudentsModalProps> =
           const phone = normalizePhoneNumber(r.parentPhone);
           const name = r.fullName.trim();
 
+          // Chống tạo 2 mã HS khác nhau nếu người dùng dán trùng cùng Tên + SĐT thật ngay trong cùng 1 bảng nhập
+          const normName = normalizeStudentNameForMatch(name);
+          const normRealPhone = normalizeRealPhoneForMatch(phone);
+          const inBatchDup =
+            normName && normRealPhone
+              ? newStudentsToSave.find(
+                  (existingNew) =>
+                    normalizeStudentNameForMatch(existingNew.fullName) === normName &&
+                    normalizeRealPhoneForMatch(existingNew.parentPhone) === normRealPhone
+                )
+              : undefined;
+
+          if (inBatchDup) {
+            if (targetClass && !inBatchDup.classIds.includes(targetClass)) {
+              inBatchDup.classIds = [...inBatchDup.classIds, targetClass];
+            }
+            if (!inBatchDup.birthYear && birthYear) inBatchDup.birthYear = birthYear;
+            if (inBatchDup.customFeePerSession === undefined && fee !== undefined) {
+              inBatchDup.customFeePerSession = fee;
+            }
+            continue;
+          }
+
           newStudentsToSave.push({
             id: `std-bulk-${Date.now()}-${i + 1}-${Math.random().toString(36).substring(2, 6)}`,
             code: `HS${(nextCodeNum++).toString().padStart(3, "0")}`,
@@ -595,6 +648,7 @@ export const BatchImportStudentsModal: React.FC<BatchImportStudentsModalProps> =
             address: r.address?.trim() || undefined,
             notes: r.notes.trim() || undefined,
             status: "ACTIVE",
+            createdByCoachId: coachId || undefined,
           });
         }
       }

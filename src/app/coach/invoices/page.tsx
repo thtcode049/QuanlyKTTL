@@ -276,9 +276,14 @@ function InvoicesContent() {
     const bank = dataStore.getCoachBankConfig(classCoachId);
     const transferContent = formatTuitionTransferContent(student.fullName, selectedMonth);
 
-    // Nếu yêu cầu gộp các lớp khác và học viên có nhiều hơn 1 lớp trong tháng
+    // Nếu yêu cầu gộp các lớp khác (CHỈ gộp trong các lớp của chính HLV này) và học viên có nhiều hơn 1 lớp trong tháng
+    const myClassIdSet = new Set(classes.map((c) => c.id));
     const studentInvsInMonth = dataStore.invoices.filter(
-      (i) => i.studentId === student.id && i.month === selectedMonth && i.year === selectedYear
+      (i) =>
+        myClassIdSet.has(i.classId) &&
+        i.studentId === student.id &&
+        i.month === selectedMonth &&
+        i.year === selectedYear
     );
 
     if (includeOtherClasses && studentInvsInMonth.length > 1) {
@@ -423,9 +428,14 @@ function InvoicesContent() {
     const classNames = activeClassItems.map((c) => c.className).join(", ");
     const allDates = activeClassItems.flatMap((c) => c.presentDates);
 
-    // Lấy các hóa đơn thành phần để tính phụ phí gộp
+    // Lấy các hóa đơn thành phần trong các lớp của HLV để tính phụ phí gộp
+    const myClassIdSet = new Set(classes.map((c) => c.id));
     const studentInvs = dataStore.invoices.filter(
-      (i) => i.studentId === agg.student.id && i.month === selectedMonth && i.year === selectedYear
+      (i) =>
+        myClassIdSet.has(i.classId) &&
+        i.studentId === agg.student.id &&
+        i.month === selectedMonth &&
+        i.year === selectedYear
     );
     const totalTuition = studentInvs.reduce((s, i) => s + (i.tuitionAmount ?? (i.presentCount * i.feePerSession)), 0);
     const totalSurcharges = studentInvs.reduce((s, i) => s + (i.surchargeAmount || 0), 0);
@@ -1132,9 +1142,14 @@ function InvoicesContent() {
   // Xuất file Excel (thông minh: xuất theo danh sách đang hiển thị/đã lọc)
   const handleExportExcel = () => {
     if (isAllClasses) {
+      const myClassIdSet = new Set(classes.map((c) => c.id));
       const rows: InvoiceExportRow[] = filteredAggregatedInvoices.map((agg, idx) => {
         const studentInvs = dataStore.invoices.filter(
-          (i) => i.studentId === agg.student.id && i.month === selectedMonth && i.year === selectedYear
+          (i) =>
+            myClassIdSet.has(i.classId) &&
+            i.studentId === agg.student.id &&
+            i.month === selectedMonth &&
+            i.year === selectedYear
         );
         const tuition = studentInvs.reduce((s, i) => s + (i.tuitionAmount ?? (i.presentCount * i.feePerSession)), 0);
         const surcharge = studentInvs.reduce((s, i) => s + (i.surchargeAmount || 0), 0);
@@ -2004,6 +2019,7 @@ function InvoicesContent() {
               const otherInvs = student
                 ? dataStore.invoices.filter(
                     (o) =>
+                      classes.some((c) => c.id === o.classId) &&
                       o.studentId === student.id &&
                       o.classId !== inv.classId &&
                       o.month === selectedMonth &&
@@ -2378,7 +2394,11 @@ function InvoicesContent() {
                         </p>
                         {(() => {
                           const studentInvs = dataStore.invoices.filter(
-                            (i) => i.studentId === agg.student.id && i.month === selectedMonth && i.year === selectedYear
+                            (i) =>
+                              classes.some((c) => c.id === i.classId) &&
+                              i.studentId === agg.student.id &&
+                              i.month === selectedMonth &&
+                              i.year === selectedYear
                           );
                           const totalSurcharge = studentInvs.reduce((sum, i) => sum + (i.surchargeAmount || 0), 0);
                           if (totalSurcharge <= 0) return null;
@@ -2621,6 +2641,7 @@ function InvoicesContent() {
                   const otherInvs = student
                     ? dataStore.invoices.filter(
                         (o) =>
+                          classes.some((c) => c.id === o.classId) &&
                           o.studentId === student.id &&
                           o.classId !== inv.classId &&
                           o.month === selectedMonth &&

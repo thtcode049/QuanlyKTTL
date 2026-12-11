@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { generateNextStudentCode } from "@/lib/data-store";
+import {
+  generateNextStudentCode,
+  normalizeStudentNameForMatch,
+  normalizeRealPhoneForMatch,
+} from "@/lib/data-store";
 
 export const dynamic = "force-dynamic";
 
@@ -8,10 +12,13 @@ export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const classId = searchParams.get("classId");
+    const coachId = searchParams.get("coachId");
 
     const where: any = {};
     if (classId) {
       where.classes = { some: { classId } };
+    } else if (coachId) {
+      where.classes = { some: { classroom: { coachId } } };
     }
 
     const students = await prisma.student.findMany({
@@ -78,6 +85,96 @@ export async function POST(request: Request) {
 
     const cleanPhone = String(parentPhone || "").trim();
     const parsedBirthYear = birthYear ? parseInt(String(birthYear)) : null;
+    const requestedClassIds = Array.isArray(classIds)
+      ? Array.from(new Set(classIds.filter(Boolean).map(String)))
+      : [];
+
+    // Chống tạo trùng mã HS khi đã tồn tại học viên hoạt động cùng Tên + SĐT thật trong phạm vi cùng HLV
+    const normName = normalizeStudentNameForMatch(trimmedName);
+    const normRealPhone = normalizeRealPhoneForMatch(cleanPhone);
+    if (normName && normRealPhone && requestedClassIds.length > 0) {
+      const targetClasses = await prisma.classroom.findMany({
+        where: { id: { in: requestedClassIds } },
+        select: { id: true, coachId: true },
+      });
+      const targetCoachIds = Array.from(new Set(targetClasses.map((c) => c.coachId).filter(Boolean)));
+      if (targetCoachIds.length > 0) {
+        const coachScopedCandidates = await prisma.student.findMany({
+          where: {
+            NOT: { status: "DELETED" },
+            OR: [
+              { classes: { some: { classroom: { coachId: { in: targetCoachIds } } } } },
+              { attendances: { some: { session: { classroom: { coachId: { in: targetCoachIds } } } } } },
+            ],
+          },
+          include: {
+            classes: { select: { classId: true } },
+          },
+        });
+
+        const existingDup = coachScopedCandidates.find(
+          (s) =>
+            normalizeStudentNameForMatch(s.fullName) === normName &&
+            normalizeRealPhoneForMatch(s.parentPhone) === normRealPhone
+        );
+
+        if (existingDup) {
+          const existingClassIdSet = new Set(existingDup.classes.map((c) => c.classId));
+          for (const cls of targetClasses) {
+            if (!existingClassIdSet.has(cls.id)) {
+              await prisma.classStudent.create({
+                data: { classId: cls.id, studentId: existingDup.id },
+              });
+              existingClassIdSet.add(cls.id);
+            }
+          }
+
+          const patchData: any = {};
+          if (!existingDup.birthYear && parsedBirthYear) patchData.birthYear = parsedBirthYear;
+          if (!existingDup.gender && gender) patchData.gender = String(gender).trim();
+          if (!existingDup.school && school) patchData.school = String(school).trim();
+          if (!existingDup.address && address) patchData.address = String(address).trim();
+          if (
+            existingDup.customFeePerSession == null &&
+            customFeePerSession !== undefined &&
+            customFeePerSession !== null &&
+            customFeePerSession !== ""
+          ) {
+            patchData.customFeePerSession = parseFloat(String(customFeePerSession));
+          }
+          if (existingDup.status === "TRIAL" && existingClassIdSet.size > 0) {
+            patchData.status = "ACTIVE";
+          }
+
+          const updatedExisting =
+            Object.keys(patchData).length > 0
+              ? await prisma.student.update({ where: { id: existingDup.id }, data: patchData })
+              : existingDup;
+
+          return NextResponse.json({
+            success: true,
+            reused: true,
+            data: {
+              id: updatedExisting.id,
+              code: updatedExisting.code,
+              fullName: updatedExisting.fullName,
+              birthYear: updatedExisting.birthYear ?? undefined,
+              gender: updatedExisting.gender || "",
+              parentName: updatedExisting.parentName || "",
+              parentPhone: updatedExisting.parentPhone || "",
+              currentLevel: updatedExisting.currentLevel || "Nhập môn",
+              notes: updatedExisting.notes || "",
+              classIds: Array.from(existingClassIdSet),
+              customFeePerSession: updatedExisting.customFeePerSession ?? undefined,
+              avatar: updatedExisting.avatar ?? undefined,
+              address: updatedExisting.address ?? undefined,
+              school: updatedExisting.school ?? undefined,
+              status: updatedExisting.status || "ACTIVE",
+            },
+          });
+        }
+      }
+    }
 
     // Luôn bảo đảm mã học viên là duy nhất, không trùng và không dùng mã 2 chữ số theo năm sinh (như HS18)
     const allExistingCodes = await prisma.student.findMany({ select: { code: true } });
@@ -185,14 +282,20 @@ export async function PUT(request: Request) {
     // Kiểm tra học sinh có trong CSDL không
     let targetStudent = await prisma.student.findUnique({ where: { id } });
 
-    // Fallback: nếu id dạng std-... chưa có trong DB, thử tìm theo fullName và parentPhone
-    if (!targetStudent && fullName) {
-      targetStudent = await prisma.student.findFirst({
-        where: {
-          fullName: String(fullName).trim(),
-          ...(parentPhone ? { parentPhone: String(parentPhone).trim() } : {}),
-        },
-      });
+    // Fallback: chỉ áp dụng nếu id là ID tạm phía client (std-...) và có SĐT thực tế để tránh sửa nhầm học viên trùng tên khác HLV
+    if (!targetStudent && String(id).startsWith("std-") && fullName) {
+      const realPhone = normalizeRealPhoneForMatch(parentPhone);
+      if (realPhone) {
+        const candidates = await prisma.student.findMany({
+          where: { NOT: { status: "DELETED" } },
+        });
+        targetStudent =
+          candidates.find(
+            (s) =>
+              normalizeStudentNameForMatch(s.fullName) === normalizeStudentNameForMatch(fullName) &&
+              normalizeRealPhoneForMatch(s.parentPhone) === realPhone
+          ) || null;
+      }
     }
 
     if (!targetStudent) {
